@@ -234,3 +234,240 @@ class TestProviders:
         client, _container = node
         response = client.post("/api/providers/no-existe/test")
         assert response.status_code == 404
+
+
+class TestTable:
+    def test_create_and_list_match(self, node):
+        client, container = node
+        mur_id = container.identity.mur_id
+        # Crear coincidencia en tablón
+        response = client.post("/api/knowledge/match", json={
+            "post_id": "post-1",
+            "matcher_mur_id": mur_id,
+            "matched_mur_id": "mur_autor",
+            "score": 85,
+            "reason": "Tienes capacidades de logística",
+        })
+        assert response.status_code == 200
+        data = response.json()
+        assert data["post_id"] == "post-1"
+        assert data["matcher_mur_id"] == mur_id
+
+        # Listar coincidencias
+        response = client.get("/api/knowledge/matches")
+        assert response.status_code == 200
+        matches = response.json()["matches"]
+        assert len(matches) == 1
+        assert matches[0]["post_id"] == "post-1"
+        assert matches[0]["matcher_mur_id"] == mur_id
+
+        # Listar coincidencias filtradas por post_id
+        response = client.get("/api/knowledge/matches", params={"post_id": "post-1"})
+        assert response.status_code == 200
+        matches = response.json()["matches"]
+        assert len(matches) == 1
+        assert matches[0]["post_id"] == "post-1"
+
+        # Listar coincidencias filtradas por post_id inexistente
+        response = client.get("/api/knowledge/matches", params={"post_id": "post-999"})
+        assert response.status_code == 200
+        matches = response.json()["matches"]
+        assert len(matches) == 0
+
+
+class TestNotifications:
+    def test_create_and_list_notifications(self, node):
+        client, _container = node
+        # Crear notificación
+        response = client.post("/api/notifications", json={
+            "category": "help_request",
+            "title": "Necesito ayuda con mudanza",
+            "body": "Alguien puede ayudarme a mudarme este sábado",
+            "source_mur_id": "mur_vecino",
+            "source_type": "social",
+            "source_id": "contact_123",
+            "priority": "high",
+            "audible": True,
+        })
+        assert response.status_code == 200
+        data = response.json()
+        assert data["category"] == "help_request"
+        assert data["title"] == "Necesito ayuda con mudanza"
+        assert data["state"] == "NEW"
+        assert data["audible"] is True
+
+        # Listar notificaciones
+        response = client.get("/api/notifications")
+        assert response.status_code == 200
+        notifications = response.json()["notifications"]
+        assert len(notifications) == 1
+        assert notifications[0]["notification_id"] == data["notification_id"]
+
+    def test_count_unread(self, node):
+        client, _container = node
+        assert client.get("/api/notifications/unread/count").json()["count"] == 0
+
+        client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "Solicitud de contacto",
+            "body": "Alguien quiere agregarte",
+            "priority": "normal",
+        })
+        client.post("/api/notifications", json={
+            "category": "emergency",
+            "title": "Emergencia",
+            "body": "Se necesita ayuda urgente",
+            "priority": "critical",
+            "audible": True,
+        })
+        assert client.get("/api/notifications/unread/count").json()["count"] == 2
+
+    def test_mark_read_and_dismiss(self, node):
+        client, _container = node
+        # Crear notificación
+        response = client.post("/api/notifications", json={
+            "category": "direct_message",
+            "title": "Mensaje directo",
+            "body": "Hola, ¿cómo estás?",
+            "priority": "normal",
+        })
+        assert response.status_code == 200
+        notification_id = response.json()["notification_id"]
+
+        # Marcar como leída
+        response = client.post(f"/api/notifications/{notification_id}/read")
+        assert response.status_code == 200
+        assert response.json()["state"] == "READ"
+        assert response.json()["read_at"] is not None
+
+        # Contar no leídas disminuyó
+        assert client.get("/api/notifications/unread/count").json()["count"] == 0
+
+        # Descartar
+        response = client.post(f"/api/notifications/{notification_id}/dismiss")
+        assert response.status_code == 200
+        assert response.json()["state"] == "DISMISSED"
+
+    def test_silence_notification(self, node):
+        client, _container = node
+        # Crear notificación audible
+        response = client.post("/api/notifications", json={
+            "category": "emergency",
+            "title": "Emergencia audible",
+            "body": "Esta es una emergencia",
+            "priority": "critical",
+            "audible": True,
+        })
+        assert response.status_code == 200
+        notification_id = response.json()["notification_id"]
+        assert response.json()["audible"] is True
+
+        # Silenciar
+        response = client.post(f"/api/notifications/{notification_id}/silence")
+        assert response.status_code == 200
+        assert response.json()["state"] == "SILENCED"
+
+    def test_archive_notification(self, node):
+        client, _container = node
+        response = client.post("/api/notifications", json={
+            "category": "trade_opportunity",
+            "title": "Oportunidad de compraventa",
+            "body": "Vendo bicicleta",
+            "priority": "low",
+        })
+        notification_id = response.json()["notification_id"]
+
+        # Archivar
+        response = client.post(f"/api/notifications/{notification_id}/archive")
+        assert response.status_code == 200
+        assert response.json()["state"] == "ARCHIVED"
+
+    def test_dismiss_selective(self, node):
+        client, _container = node
+        # Crear múltiples notificaciones
+        n1 = client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "Contacto 1",
+            "body": "",
+        }).json()["notification_id"]
+        n2 = client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "Contacto 2",
+            "body": "",
+        }).json()["notification_id"]
+        n3 = client.post("/api/notifications", json={
+            "category": "emergency",
+            "title": "Emergencia",
+            "body": "",
+            "priority": "critical",
+        }).json()["notification_id"]
+
+        # Descartar selectivamente dos de tres
+        response = client.post("/api/notifications/dismiss/selective", json=[n1, n3])
+        assert response.status_code == 200
+        dismissed = response.json()["dismissed"]
+        assert len(dismissed) == 2
+
+        # Quedó una no leída
+        assert client.get("/api/notifications/unread/count").json()["count"] == 1
+
+    def test_dismiss_all(self, node):
+        client, _container = node
+        client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "A",
+            "body": "",
+        })
+        client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "B",
+            "body": "",
+        })
+
+        response = client.post("/api/notifications/dismiss/all")
+        assert response.status_code == 200
+        assert len(response.json()["dismissed"]) == 2
+        assert client.get("/api/notifications/unread/count").json()["count"] == 0
+
+    def test_expire_notifications(self, node):
+        client, _container = node
+        # Crear notificación con expiración en el pasado
+        from datetime import datetime, timedelta
+        past = (datetime.utcnow() - timedelta(hours=1)).isoformat()
+        response = client.post("/api/notifications", json={
+            "category": "contact_request",
+            "title": "Caducada",
+            "body": "",
+            "expires_in_hours": -1,
+        })
+        assert response.status_code == 200
+
+        # Expirar notificaciones
+        response = client.post("/api/notifications/expire")
+        assert response.status_code == 200
+        assert response.json()["expired"] >= 1
+
+        # Ya no aparece como no leída
+        assert client.get("/api/notifications/unread/count").json()["count"] == 0
+
+    def test_preferences(self, node):
+        client, _container = node
+        # Obtener preferencias
+        response = client.get("/api/notifications/preferences")
+        assert response.status_code == 200
+        prefs = response.json()["preferences"]
+        assert "voice_enabled" in prefs
+
+        # Cambiar preferencia
+        response = client.post("/api/notifications/preferences", json={
+            "key": "voice_enabled",
+            "value": "false",
+        })
+        assert response.status_code == 200
+        assert response.json()["key"] == "voice_enabled"
+        assert response.json()["value"] == "false"
+
+        # Verificar que se guardó
+        response = client.get("/api/notifications/preferences")
+        assert response.status_code == 200
+        assert response.json()["preferences"]["voice_enabled"] == "false"

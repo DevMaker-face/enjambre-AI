@@ -7,7 +7,20 @@ ejecución de tareas con cita de su origen y se evalúa operativamente
 (experiencias recuperadas y reutilizadas, no entrenamiento de modelos).
 """
 
-from mur_knowledge.models import SOURCE_CREATED, SOURCE_RECEIVED, KnowledgeItem
+from mur_knowledge.models import (
+    BoardMatch,
+    BoardPost,
+    KnowledgeItem,
+    SOURCE_CREATED,
+    SOURCE_RECEIVED,
+)
 from mur_knowledge.service import KnowledgeService
 
-__all__ = ["KnowledgeService", "KnowledgeItem", "SOURCE_CREATED", "SOURCE_RECEIVED"]
+__all__ = [
+    "KnowledgeService",
+    "KnowledgeItem",
+    "BoardPost",
+    "BoardMatch",
+    "SOURCE_CREATED",
+    "SOURCE_RECEIVED",
+]

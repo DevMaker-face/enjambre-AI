@@ -8,6 +8,7 @@ from mur_node.api import (
     identity,
     memory,
     messaging,
+    notifications,
     providers,
     social,
     system,
@@ -24,6 +25,7 @@ def build_routers() -> list[APIRouter]:
         cooperation.router,
         memory.router,
         providers.router,
+        notifications.router,
     ]
 
 

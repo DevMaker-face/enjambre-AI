@@ -46,6 +46,7 @@ packages = [
     "mur_knowledge",
     "mur_governance",
     "mur_observability",
+    "mur_notifications",
     "mur_node",
     "mur_node.api",
 ]
@@ -64,6 +65,7 @@ mur_cooperation = "packages/cooperation/mur_cooperation"
 mur_knowledge = "packages/knowledge/mur_knowledge"
 mur_governance = "packages/governance/mur_governance"
 mur_observability = "packages/observability/mur_observability"
+mur_notifications = "packages/notifications/mur_notifications"
 mur_node = "apps/node/mur_node"
 "mur_node.api" = "apps/node/mur_node/api"
 

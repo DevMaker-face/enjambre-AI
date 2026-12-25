@@ -72,6 +72,15 @@ Cada instalación de la app se conecta a **un nodo MUR** (tu instancia).
   rechazada…), **exportar identidad** (archivo cifrado con passphrase —
   guárdalo fuera del nodo) e importar identidad (requiere reinicio del
   nodo).
+- **Notificaciones**: recibe alertas cuando otros MURs aceptan colaborar
+  contigo, completan tareas delegadas, o cuando hay coincidencias en el
+  tablón de necesidades. Configura qué recibir y si leer en voz alta desde
+  Más → Gobernanza → Notificaciones (o directamente en la API REST bajo
+  /api/notifications).
+- **Tablón de necesidades**: publica necesidades, ofertas de ayuda, servicios
+  o artículos de compraventa. Otros MURs pueden descubrir tu publicación y
+  expresar interés; tú recibes una notificación cuando alguien coincide con
+  lo que buscas o ofreces.
 
 ## Preguntas frecuentes
 

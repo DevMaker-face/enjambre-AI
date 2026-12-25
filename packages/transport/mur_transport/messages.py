@@ -41,6 +41,15 @@ class MessageType(str, Enum):
     PRESENTATION_RESPONSE = "PRESENTATION_RESPONSE"
     # Conversación directa
     MESSAGE = "MESSAGE"
+    # Apertura y cierre de conversaciones (bilateral)
+    CONVERSATION_OPEN_REQUEST = "CONVERSATION_OPEN_REQUEST"
+    CONVERSATION_OPEN_ACCEPT = "CONVERSATION_OPEN_ACCEPT"
+    CONVERSATION_OPEN_REJECT = "CONVERSATION_OPEN_REJECT"
+    CONVERSATION_CLOSE_REQUEST = "CONVERSATION_CLOSE_REQUEST"
+    CONVERSATION_CLOSE_ACCEPT = "CONVERSATION_CLOSE_ACCEPT"
+    # Solicitudes de comunicación
+    COMMUNICATION_REQUEST = "COMMUNICATION_REQUEST"
+    COMMUNICATION_RESPONSE = "COMMUNICATION_RESPONSE"
     # Cooperación
     COLLAB_REQUEST = "COLLAB_REQUEST"
     COLLAB_RESPONSE = "COLLAB_RESPONSE"
@@ -124,6 +133,50 @@ class PresentationResponsePayload(BaseModel):
 
 class MessagePayload(BaseModel):
     text: str = Field(min_length=1)
+
+
+# --- Apertura y cierre de conversaciones ---
+class ConversationOpenRequestPayload(BaseModel):
+    conversation_id: str
+    channel_id: str
+    peer_mur_id: str
+    purpose: str = ""
+
+
+class ConversationOpenAcceptPayload(BaseModel):
+    conversation_id: str
+    accepted: bool
+    reason: str = ""
+
+
+class ConversationOpenRejectPayload(BaseModel):
+    conversation_id: str
+    reason: str = ""
+
+
+class ConversationCloseRequestPayload(BaseModel):
+    conversation_id: str
+    reason: str = ""
+
+
+class ConversationCloseAcceptPayload(BaseModel):
+    conversation_id: str
+    acknowledged: bool
+
+
+# --- Solicitudes de comunicación ---
+class CommunicationRequestPayload(BaseModel):
+    request_id: str
+    peer_mur_id: str
+    state: str  # NEW | PENDING | ACCEPTED | ACTIVE | DEFERRED | REJECTED | BLOCKED | EXPIRED
+    purpose: str = ""
+    expires_at: str = ""
+
+
+class CommunicationResponsePayload(BaseModel):
+    request_id: str
+    decision: str  # ACCEPTED | REJECTED | DEFERRED
+    reason: str = ""
 
 
 class CollabRequestPayload(BaseModel):
@@ -223,6 +276,13 @@ TYPE_SPECS: dict[MessageType, type[BaseModel]] = {
     MessageType.PRESENTATION: PresentationPayload,
     MessageType.PRESENTATION_RESPONSE: PresentationResponsePayload,
     MessageType.MESSAGE: MessagePayload,
+    MessageType.CONVERSATION_OPEN_REQUEST: ConversationOpenRequestPayload,
+    MessageType.CONVERSATION_OPEN_ACCEPT: ConversationOpenAcceptPayload,
+    MessageType.CONVERSATION_OPEN_REJECT: ConversationOpenRejectPayload,
+    MessageType.CONVERSATION_CLOSE_REQUEST: ConversationCloseRequestPayload,
+    MessageType.CONVERSATION_CLOSE_ACCEPT: ConversationCloseAcceptPayload,
+    MessageType.COMMUNICATION_REQUEST: CommunicationRequestPayload,
+    MessageType.COMMUNICATION_RESPONSE: CommunicationResponsePayload,
     MessageType.COLLAB_REQUEST: CollabRequestPayload,
     MessageType.COLLAB_RESPONSE: CollabResponsePayload,
     MessageType.TASK_DELIVERY: TaskDeliveryPayload,

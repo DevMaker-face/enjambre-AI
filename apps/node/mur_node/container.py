@@ -36,6 +36,7 @@ from mur_governance import GovernanceService
 from mur_identity import IdentityStore
 from mur_knowledge import KnowledgeService
 from mur_memory import MemoryRepository
+from mur_notifications import NotificationService
 from mur_observability import ObservabilityService
 from mur_providers import BudgetService, ModelRouter, ProviderRegistry
 from mur_security.primitives import b64d, b64e
@@ -85,6 +86,7 @@ class NodeContainer:
             interests=config.interests or None,
         )
         self.obs = ObservabilityService(self.uow, self.bus, self.identity.mur_id)
+        self.notification_service = NotificationService(self.uow, self.identity.mur_id, self.bus, self.obs)
         self._ensure_api_token()
 
         # --- servicios de dominio -------------------------------------------
@@ -156,6 +158,7 @@ class NodeContainer:
             obs=self.obs,
             memory=self.memory,
             budget=self.budget,
+            notification_service=self.notification_service,
             get_local_capabilities=lambda: list(self.identity.profile.capabilities),
         )
         self._register_message_handlers()
@@ -360,6 +363,28 @@ class NodeContainer:
         transport.register_handler(MessageType.KNOWLEDGE_SHARE, self._on_knowledge_share)
         transport.register_handler(MessageType.KNOWLEDGE_QUERY, self._on_knowledge_query)
         transport.register_handler(MessageType.KNOWLEDGE_RESPONSE, self._on_knowledge_response)
+        # --- conversaciones y solicitudes de comunicación ---
+        transport.register_handler(
+            MessageType.CONVERSATION_OPEN_REQUEST, self._on_conversation_open_request
+        )
+        transport.register_handler(
+            MessageType.CONVERSATION_OPEN_ACCEPT, self._on_conversation_open_accept
+        )
+        transport.register_handler(
+            MessageType.CONVERSATION_OPEN_REJECT, self._on_conversation_open_reject
+        )
+        transport.register_handler(
+            MessageType.CONVERSATION_CLOSE_REQUEST, self._on_conversation_close_request
+        )
+        transport.register_handler(
+            MessageType.CONVERSATION_CLOSE_ACCEPT, self._on_conversation_close_accept
+        )
+        transport.register_handler(
+            MessageType.COMMUNICATION_REQUEST, self._on_communication_request
+        )
+        transport.register_handler(
+            MessageType.COMMUNICATION_RESPONSE, self._on_communication_response
+        )
 
     async def _on_connection_request(self, envelope: Any, conn: Any) -> None:
         peer = envelope.from_
@@ -594,3 +619,190 @@ class NodeContainer:
                 self.knowledge.receive(item)
             except Conflict:
                 pass
+
+    # --------------------------------------------- conversaciones
+    async def _on_conversation_open_request(self, envelope: Any, conn: Any) -> None:
+        """Un par solicita abrir una conversación sobre un canal existente."""
+        peer = envelope.from_
+        payload = envelope.payload
+        conversation_id = payload.get("conversation_id", "")
+        channel_id = payload.get("channel_id", "")
+        purpose = payload.get("purpose", "")
+
+        # Crear/registrar la solicitud de comunicación
+        try:
+            self.social.create_communication_request(
+                peer, purpose=purpose, expires_in_hours=24
+            )
+        except Conflict:
+            # Ya existe una solicitud activa; se responde con rechazo
+            await self.transport.send(
+                peer,
+                MessageType.CONVERSATION_OPEN_REJECT,
+                {"conversation_id": conversation_id, "reason": "solicitud_ya_activa"},
+                expect_ack=False,
+            )
+            return
+
+        # Emitir evento para que la UI decida (o auto-aceptar según política)
+        self.obs.event(
+            "conversation.open_request_received",
+            peer=peer,
+            conversation_id=conversation_id,
+            channel_id=channel_id,
+            purpose=purpose,
+        )
+
+        # Por defecto, dejar pendiente para decisión del usuario.
+        # La UI llamará a _on_conversation_open_accept/reject cuando decida.
+        await self.transport.send(
+            peer,
+            MessageType.CONVERSATION_OPEN_REJECT,
+            {
+                "conversation_id": conversation_id,
+                "reason": "pendiente_de_decision_usuario",
+            },
+            expect_ack=False,
+        )
+
+    async def _on_conversation_open_accept(self, envelope: Any, conn: Any) -> None:
+        """El destinatario confirma la apertura de una conversación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        conversation_id = payload.get("conversation_id", "")
+        accepted = bool(payload.get("accepted", False))
+        reason = payload.get("reason", "")
+
+        if accepted:
+            try:
+                self.social.confirm_conversation_open(conversation_id, peer)
+                self.social.mark_channel_used(
+                    envelope.payload.get("channel_id", "")
+                )
+                self.obs.event(
+                    "conversation.opened",
+                    peer=peer,
+                    conversation_id=conversation_id,
+                )
+            except Conflict as exc:
+                self.obs.incident(
+                    "security",
+                    "warning",
+                    {
+                        "stage": "conversation_open_accept",
+                        "peer": peer,
+                        "error": str(exc),
+                    },
+                )
+        else:
+            self.obs.event(
+                "conversation.open_rejected",
+                peer=peer,
+                conversation_id=conversation_id,
+                reason=reason,
+            )
+
+    async def _on_conversation_open_reject(self, envelope: Any, conn: Any) -> None:
+        """El destinatario rechaza la apertura de una conversación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        conversation_id = payload.get("conversation_id", "")
+        reason = payload.get("reason", "")
+        self.obs.event(
+            "conversation.open_rejected",
+            peer=peer,
+            conversation_id=conversation_id,
+            reason=reason,
+        )
+
+    async def _on_conversation_close_request(self, envelope: Any, conn: Any) -> None:
+        """Un par solicita cerrar una conversación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        conversation_id = payload.get("conversation_id", "")
+        reason = payload.get("reason", "")
+
+        try:
+            self.social.close_conversation(conversation_id, peer, reason)
+            self.obs.event(
+                "conversation.closed",
+                peer=peer,
+                conversation_id=conversation_id,
+                reason=reason,
+            )
+        except Conflict as exc:
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "conversation_close",
+                    "peer": peer,
+                    "error": str(exc),
+                },
+            )
+
+    async def _on_conversation_close_accept(self, envelope: Any, conn: Any) -> None:
+        """Confirmación de cierre de conversación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        conversation_id = payload.get("conversation_id", "")
+        self.obs.event(
+            "conversation.close_acknowledged",
+            peer=peer,
+            conversation_id=conversation_id,
+        )
+
+    # --------------------------------------------- solicitudes de comunicación
+    async def _on_communication_request(self, envelope: Any, conn: Any) -> None:
+        """Un par envía una solicitud de comunicación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        request_id = payload.get("request_id", "")
+        purpose = payload.get("purpose", "")
+        state = payload.get("state", "NEW")
+
+        # Crear la solicitud en estado PENDING (el remitente ya envió NEW)
+        try:
+            existing = self.social.get_communication_request(request_id)
+            if existing is None:
+                self.social.create_communication_request(
+                    peer, purpose=purpose, expires_in_hours=24
+                )
+        except Conflict:
+            pass
+
+        self.obs.event(
+            "communication_request.received",
+            peer=peer,
+            request_id=request_id,
+            purpose=purpose,
+            state=state,
+        )
+
+    async def _on_communication_response(self, envelope: Any, conn: Any) -> None:
+        """Respuesta a una solicitud de comunicación."""
+        peer = envelope.from_
+        payload = envelope.payload
+        request_id = payload.get("request_id", "")
+        decision = payload.get("decision", "")
+        reason = payload.get("reason", "")
+
+        try:
+            self.social.respond_communication_request(request_id, decision, reason)
+            self.obs.event(
+                "communication_request.responded",
+                peer=peer,
+                request_id=request_id,
+                decision=decision,
+                reason=reason,
+            )
+        except Conflict as exc:
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "communication_response",
+                    "peer": peer,
+                    "error": str(exc),
+                },
+            )

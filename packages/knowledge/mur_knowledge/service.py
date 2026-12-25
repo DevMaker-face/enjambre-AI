@@ -9,16 +9,25 @@ experiencias (no se modifican pesos de modelos).
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from mur_kernel.clock import iso, utcnow
+
+log = logging.getLogger(__name__)
 from mur_kernel.db import UnitOfWork
 from mur_kernel.errors import Conflict, GovernanceDenied
 from mur_kernel.ids import new_uuid
 from mur_kernel.protocols import EventSink, LocalIdentity
 from mur_governance.service import ACTION_PUBLISH_KNOWLEDGE
-from mur_knowledge.models import SOURCE_CREATED, SOURCE_RECEIVED, KnowledgeItem
+from mur_knowledge.models import (
+    SOURCE_CREATED,
+    SOURCE_RECEIVED,
+    KnowledgeItem,
+    BoardMatch,
+)
 from mur_memory.models import CATEGORY_KNOWLEDGE, PRIVACY_SHARED
+from mur_notifications import NotificationService
 
 
 class KnowledgeService:
@@ -29,12 +38,15 @@ class KnowledgeService:
         governance: Any,
         memory: Any,
         obs: EventSink | None = None,
+        notification_service: Any = None,
     ) -> None:
         self._uow = uow
         self._local = local
         self._governance = governance
         self._memory = memory
         self._obs = obs
+        self._notification_service = notification_service
+        self._notification_service = notification_service
 
     def publish(
         self,
@@ -196,3 +208,63 @@ class KnowledgeService:
             "source": item.source,
             "created_at": item.created_at,
         }
+
+    # --------------------------------------------- coincidencias de tablón
+    def create_match(
+        self,
+        post_id: str,
+        matcher_mur_id: str,
+        matched_mur_id: str,
+        score: int = 0,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Crea una coincidencia entre una publicación del tablón y un MUR interesado.
+
+        Crea un BoardMatch y envía una notificación al autor de la publicación
+        informándole que alguien está interesado en su publicación.
+        """
+        from mur_kernel.clock import iso, utcnow
+
+        match_id = new_uuid()
+        with self._uow.session() as session:
+            match = BoardMatch(
+                id=new_uuid(),
+                post_id=post_id,
+                matcher_mur_id=matcher_mur_id,
+                matched_mur_id=matched_mur_id,
+                score=score,
+                reason=reason,
+                notified=False,
+                created_at=iso(utcnow()),
+            )
+            session.add(match)
+            session.flush()
+            session.expunge(match)
+            result = {
+                "id": match.id,
+                "post_id": match.post_id,
+                "matcher_mur_id": match.matcher_mur_id,
+                "matched_mur_id": match.matched_mur_id,
+                "score": match.score,
+                "reason": match.reason,
+                "notified": match.notified,
+                "created_at": match.created_at,
+            }
+
+        # Notificar al autor de la publicación
+        if self._notification_service is not None:
+            try:
+                self._notification_service.create_notification(
+                    category="needs_match",
+                    title="Coincidencia en el tablón",
+                    body=f"{matcher_mur_id} está interesado en tu publicación",
+                    source_mur_id=matcher_mur_id,
+                    source_type="board_match",
+                    source_id=post_id,
+                    priority="normal",
+                    audible=False,
+                )
+            except Exception:  # noqa: BLE001
+                log.exception("no se pudo crear notificación de coincidencia en tablón")
+
+        return result

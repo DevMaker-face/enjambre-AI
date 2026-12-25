@@ -58,6 +58,7 @@ from mur_transport.messages import (
     TaskDeliveryPayload,
     TaskResult as TaskResultModel,
 )
+from mur_notifications import NotificationService
 from mur_transport.transport import DeliveryFailed, MurTransport
 
 log = logging.getLogger("mur.cooperation")
@@ -80,6 +81,7 @@ class CooperationService:
         memory: Any = None,
         budget: Any = None,
         get_local_capabilities: Callable[[], list[str]] | None = None,
+        notification_service: Any = None,
     ) -> None:
         self._uow = uow
         self._local = local
@@ -92,6 +94,7 @@ class CooperationService:
         self._obs = obs
         self._memory = memory
         self._budget = budget
+        self._notification_service = notification_service
         self._get_local_capabilities = get_local_capabilities or (lambda: [])
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -268,6 +271,21 @@ class CooperationService:
             except Exception:  # noqa: BLE001 - tarea ya terminal
                 log.debug("accept_task sobre tarea en estado inesperado: %s", task_id)
             self._emit("collab.peer_accepted", peer=envelope.from_, task_id=task_id)
+            # Notificar al coordinador que su solicitud de colaboración fue aceptada
+            if self._notification_service is not None:
+                try:
+                    self._notification_service.create_notification(
+                        category="collab_accepted",
+                        title="Colaboración aceptada",
+                        body=f"{envelope.from_} aceptó colaborar en la tarea",
+                        source_mur_id=envelope.from_,
+                        source_type="collaboration",
+                        source_id=task_id,
+                        priority="normal",
+                        audible=False,
+                    )
+                except Exception:  # noqa: BLE001 - no bloquear la colaboración por notificación
+                    log.exception("no se pudo crear notificación de colaboración aceptada")
         elif decision == "postpone":
             self._engine.fail_task(task_id, f"aplazado por el par: {reason}")
             self._emit("collab.peer_postponed", peer=envelope.from_, task_id=task_id, reason=reason)
@@ -300,6 +318,21 @@ class CooperationService:
             self._emit(
                 "collab.delivery_verified", peer=envelope.from_, task_id=task_id
             )
+            # Notificar al coordinador que la tarea delegada se completó y verificó
+            if self._notification_service is not None:
+                try:
+                    self._notification_service.create_notification(
+                        category="collab_completed",
+                        title="Tarea delegada completada",
+                        body=f"{envelope.from_} completó y verificó la tarea",
+                        source_mur_id=envelope.from_,
+                        source_type="collaboration",
+                        source_id=task_id,
+                        priority="normal",
+                        audible=False,
+                    )
+                except Exception:  # noqa: BLE001
+                    log.exception("no se pudo crear notificación de entrega verificada")
         else:
             self._engine.fail_task(
                 task_id, "verificación de entrega fallida: " + "; ".join(verification["issues"])

@@ -25,11 +25,50 @@ from mur_kernel.ids import new_uuid
 from mur_kernel.protocols import EventSink, LocalIdentity
 from mur_governance.service import ACTION_AUTO_ACCEPT_CONNECTION, GovernanceService
 from mur_social.models import (
+    ALLOWED_CONN_TRANSITIONS,
     ALLOWED_TRANSITIONS,
+    CIRCLE_PRIVACIES,
+    CIRCLE_PRIVACY_PRIVATE,
+    CIRCLE_PRIVACY_PUBLIC,
+    CIRCLE_PRIVACY_RESTRICTED,
+    CIRCLE_PRIVACY_TEMPORARY,
+    CIRCLE_ROLE_MEMBER,
+    CIRCLE_ROLE_MODERATOR,
+    CIRCLE_ROLE_OWNER,
+    CIRCLE_ROLES,
+    CIRCLE_TYPE_CUSTOM,
+    CIRCLE_TYPES,
+    COMM_REQ_ACTIVE,
+    COMM_REQ_ACCEPTED,
+    COMM_REQ_BLOCKED,
+    COMM_REQ_DEFERRED,
+    COMM_REQ_EXPIRED,
+    COMM_REQ_NEW,
+    COMM_REQ_PENDING,
+    COMM_REQ_REJECTED,
+    COMM_REQ_STATES,
+    CONN_STATE_CHANNEL_ESTABLISHED,
+    CONN_STATE_CHANNEL_OPERATIONAL,
+    CONN_STATE_CONNECTION_INTERRUPTED,
+    CONN_STATE_CONNECTION_REVOKED,
+    CONN_STATE_DISCOVERED,
+    CONN_STATE_IDENTIFIED,
+    CONN_STATE_LINKED,
+    CONN_STATE_REQUEST_SENT,
+    CONN_STATE_VALIDATED_BILATERALLY,
+    CONN_STATE_VALIDATION_PENDING,
+    CONN_STATES,
+    CONVO_STATE_CLOSED,
+    CONVO_STATE_CLOSING,
+    CONVO_STATE_OPEN,
+    CONVO_STATE_OPENING,
+    CONVO_STATES,
     INVITE_ACTIVE,
     INVITE_EXPIRED,
     INVITE_REVOKED,
     INVITE_USED,
+    MEMBERSHIP_ACTIVE,
+    MEMBERSHIP_PENDING,
     PRESENTATION_ACCEPTED,
     PRESENTATION_DECLINED,
     PRESENTATION_PENDING,
@@ -40,6 +79,12 @@ from mur_social.models import (
     STATE_DISCOVERED,
     STATE_INVITED,
     STATE_PENDING,
+    ChannelCategory,
+    Circle,
+    CircleMembership,
+    CommunicationChannel,
+    CommunicationRequest,
+    Conversation,
     Invitation,
     Presentation,
     Relationship,
@@ -615,6 +660,929 @@ class SocialService:
                 }
                 for row in rows
             ]
+
+
+    # --------------------------------------------- canales de comunicación
+    def create_or_get_channel(
+        self, peer_mur_id: str, endpoint: str = "", presented_ik_b64: str = ""
+    ) -> dict[str, Any]:
+        """Crea o devuelve el canal de comunicación existente con un par.
+
+        Si ya existe un canal, lo devuelve sin crear duplicados.
+        """
+        with self._uow.session() as session:
+            channel = (
+                session.query(CommunicationChannel)
+                .filter(CommunicationChannel.peer_mur_id == peer_mur_id)
+                .one_or_none()
+            )
+            if channel is None:
+                channel = CommunicationChannel(
+                    id=new_uuid(),
+                    channel_id=new_uuid(),
+                    peer_mur_id=peer_mur_id,
+                    state=CONN_STATE_DISCOVERED,
+                    endpoint=endpoint,
+                    peer_ed25519_pub=presented_ik_b64,
+                    created_at=iso(self._now()),
+                    updated_at=iso(self._now()),
+                )
+                session.add(channel)
+                session.flush()
+                session.expunge(channel)
+                self._emit(
+                    "channel.created", peer=peer_mur_id, channel_id=channel.channel_id
+                )
+            else:
+                session.expunge(channel)
+            return self._channel_to_dict(channel)
+
+    def get_channel(self, peer_mur_id: str) -> dict[str, Any] | None:
+        """Devuelve el canal de comunicación con un par, o None si no existe."""
+        with self._uow.session() as session:
+            channel = (
+                session.query(CommunicationChannel)
+                .filter(CommunicationChannel.peer_mur_id == peer_mur_id)
+                .one_or_none()
+            )
+            if channel:
+                session.expunge(channel)
+                return self._channel_to_dict(channel)
+            return None
+
+    def list_channels(self, state: str | None = None) -> list[dict[str, Any]]:
+        """Lista canales de comunicación, opcionalmente filtrados por estado."""
+        with self._uow.session() as session:
+            query = session.query(CommunicationChannel)
+            if state:
+                if state not in CONN_STATES:
+                    raise Conflict(f"estado de conexión desconocido: {state}")
+                query = query.filter(CommunicationChannel.state == state)
+            rows = query.order_by(CommunicationChannel.updated_at.desc()).all()
+            return [self._channel_to_dict(row) for row in rows]
+
+    def update_channel_state(
+        self,
+        peer_mur_id: str,
+        new_state: str,
+        endpoint: str | None = None,
+        presented_ik_b64: str | None = None,
+    ) -> dict[str, Any]:
+        """Actualiza el estado de un canal siguiendo las transiciones permitidas."""
+        with self._uow.session() as session:
+            channel = (
+                session.query(CommunicationChannel)
+                .filter(CommunicationChannel.peer_mur_id == peer_mur_id)
+                .one_or_none()
+            )
+            if channel is None:
+                raise Conflict(f"canal inexistente con {peer_mur_id}")
+            allowed = ALLOWED_CONN_TRANSITIONS.get(channel.state, set())
+            if new_state not in allowed:
+                raise Conflict(
+                    f"transición de conexión inválida: {channel.state} -> {new_state}"
+                )
+            channel.state = new_state
+            channel.updated_at = iso(self._now())
+            if endpoint:
+                channel.endpoint = endpoint
+            if presented_ik_b64:
+                channel.peer_ed25519_pub = presented_ik_b64
+            session.flush()
+            session.expunge(channel)
+            self._emit(
+                "channel.state_changed",
+                peer=peer_mur_id,
+                channel_id=channel.channel_id,
+                state=new_state,
+            )
+            return self._channel_to_dict(channel)
+
+    def mark_channel_used(self, channel_id: str) -> None:
+        """Marca la última vez que se usó un canal."""
+        with self._uow.session() as session:
+            channel = session.get(CommunicationChannel, channel_id)
+            if channel:
+                channel.last_used_at = iso(self._now())
+                session.flush()
+
+    # --------------------------------------------- solicitudes de comunicación
+    def create_communication_request(
+        self,
+        peer_mur_id: str,
+        purpose: str = "",
+        expires_in_hours: int | None = 24,
+    ) -> dict[str, Any]:
+        """Crea una solicitud de comunicación hacia un par.
+
+        Devuelve el registro de la solicitud. El estado inicial es NEW.
+        """
+        if peer_mur_id == self._local.mur_id:
+            raise Conflict("un MUR no puede solicitar comunicación consigo mismo")
+        self.assert_not_blocked(peer_mur_id)
+
+        request_id = new_uuid()
+        expires_at = None
+        if expires_in_hours is not None:
+            from datetime import timedelta
+
+            expires_at = iso(self._now() + timedelta(hours=expires_in_hours))
+
+        with self._uow.session() as session:
+            existing = (
+                session.query(CommunicationRequest)
+                .filter(
+                    CommunicationRequest.peer_mur_id == peer_mur_id,
+                    CommunicationRequest.state.in_(
+                        (COMM_REQ_NEW, COMM_REQ_PENDING, COMM_REQ_ACTIVE)
+                    ),
+                )
+                .one_or_none()
+            )
+            if existing:
+                raise Conflict(
+                    f"ya existe una solicitud activa con {peer_mur_id} "
+                    f"(estado {existing.state})"
+                )
+            record = CommunicationRequest(
+                id=new_uuid(),
+                request_id=request_id,
+                peer_mur_id=peer_mur_id,
+                state=COMM_REQ_PENDING,
+                purpose=purpose,
+                created_at=iso(self._now()),
+                updated_at=iso(self._now()),
+                expires_at=expires_at,
+            )
+            session.add(record)
+            session.flush()
+            session.expunge(record)
+            result = self._comm_req_to_dict(record)
+
+        self._emit(
+            "communication_request.created",
+            peer=peer_mur_id,
+            request_id=request_id,
+            purpose=purpose,
+        )
+        return result
+
+    def get_communication_request(
+        self, request_id: str
+    ) -> dict[str, Any] | None:
+        """Devuelve una solicitud de comunicación por su request_id."""
+        with self._uow.session() as session:
+            record = (
+                session.query(CommunicationRequest)
+                .filter(CommunicationRequest.request_id == request_id)
+                .one_or_none()
+            )
+            if record:
+                session.expunge(record)
+                return self._comm_req_to_dict(record)
+            return None
+
+    def list_communication_requests(
+        self, state: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Lista solicitudes de comunicación, opcionalmente filtradas por estado."""
+        with self._uow.session() as session:
+            query = session.query(CommunicationRequest)
+            if state:
+                if state not in COMM_REQ_STATES:
+                    raise Conflict(f"estado de solicitud desconocido: {state}")
+                query = query.filter(CommunicationRequest.state == state)
+            rows = query.order_by(CommunicationRequest.created_at.desc()).all()
+            return [self._comm_req_to_dict(row) for row in rows]
+
+    def expire_communication_requests(self) -> int:
+        """Marca como EXPIRED las solicitudes cuya fecha límite venció."""
+        now = self._now()
+        expired = 0
+        with self._uow.session() as session:
+            rows = (
+                session.query(CommunicationRequest)
+                .filter(
+                    CommunicationRequest.state.in_(
+                        (COMM_REQ_NEW, COMM_REQ_PENDING)
+                    ),
+                    CommunicationRequest.expires_at.isnot(None),
+                )
+                .all()
+            )
+            for row in rows:
+                try:
+                    if parse_iso(row.expires_at or "") < now:
+                        row.state = COMM_REQ_EXPIRED
+                        row.responded_at = iso(now)
+                        row.response_reason = "expirada"
+                        expired += 1
+                except ValueError:
+                    pass
+            session.flush()
+        return expired
+
+    def respond_communication_request(
+        self, request_id: str, decision: str, reason: str = ""
+    ) -> dict[str, Any]:
+        """Responde a una solicitud de comunicación.
+
+        decision: ACCEPTED | REJECTED | DEFERRED
+        """
+        if decision not in (COMM_REQ_ACCEPTED, COMM_REQ_REJECTED, COMM_REQ_DEFERRED):
+            raise Conflict(f"decisión inválida: {decision}")
+
+        with self._uow.session() as session:
+            record = (
+                session.query(CommunicationRequest)
+                .filter(CommunicationRequest.request_id == request_id)
+                .one_or_none()
+            )
+            if record is None:
+                raise Conflict(f"solicitud {request_id} inexistente")
+            if record.state != COMM_REQ_PENDING:
+                raise Conflict(
+                    f"la solicitud ya fue respondida (estado {record.state})"
+                )
+            record.state = decision
+            record.responded_at = iso(self._now())
+            record.response_reason = reason[:500]
+            session.flush()
+            session.expunge(record)
+            result = self._comm_req_to_dict(record)
+
+        self._emit(
+            "communication_request.responded",
+            peer=record.peer_mur_id,
+            request_id=request_id,
+            decision=decision,
+            reason=reason,
+        )
+        return result
+
+    # --------------------------------------------- conversaciones
+    def open_conversation(
+        self, peer_mur_id: str, channel_id: str | None = None
+    ) -> dict[str, Any]:
+        """Abre una conversación bilateralmente sobre un canal existente.
+
+        Crea la conversación en estado OPENING; el par debe confirmar
+        para pasarla a OPEN.
+        """
+        if peer_mur_id == self._local.mur_id:
+            raise Conflict("un MUR no puede conversar consigo mismo")
+        self.assert_not_blocked(peer_mur_id)
+
+        with self._uow.session() as session:
+            # Verificar que existe un canal operativo o establecido
+            channel = None
+            if channel_id:
+                channel = session.get(CommunicationChannel, channel_id)
+                if channel and channel.peer_mur_id != peer_mur_id:
+                    raise Conflict("el canal no pertenece al par indicado")
+            if channel is None:
+                channel = (
+                    session.query(CommunicationChannel)
+                    .filter(
+                        CommunicationChannel.peer_mur_id == peer_mur_id,
+                        CommunicationChannel.state.in_(
+                            (
+                                CONN_STATE_CHANNEL_ESTABLISHED,
+                                CONN_STATE_CHANNEL_OPERATIONAL,
+                            )
+                        ),
+                    )
+                    .one_or_none()
+                )
+            if channel is None:
+                raise Conflict(
+                    f"no hay canal operativo con {peer_mur_id} para abrir conversación"
+                )
+
+            # Verificar que no haya una conversación abierta ya
+            existing = (
+                session.query(Conversation)
+                .filter(
+                    Conversation.peer_mur_id == peer_mur_id,
+                    Conversation.state.in_(
+                        (CONVO_STATE_OPENING, CONVO_STATE_OPEN)
+                    ),
+                )
+                .one_or_none()
+            )
+            if existing:
+                raise Conflict(
+                    f"ya existe una conversación abierta con {peer_mur_id}"
+                )
+
+            conversation = Conversation(
+                id=new_uuid(),
+                conversation_id=new_uuid(),
+                channel_id=channel.channel_id,
+                peer_mur_id=peer_mur_id,
+                state=CONVO_STATE_OPENING,
+                started_at=iso(self._now()),
+                initiator_mur_id=self._local.mur_id,
+            )
+            session.add(conversation)
+            session.flush()
+            session.expunge(conversation)
+            result = self._conversation_to_dict(conversation)
+
+        # Actualizar estado del canal a operativo si no lo estaba
+        if channel.state != CONN_STATE_CHANNEL_OPERATIONAL:
+            self.update_channel_state(
+                peer_mur_id, CONN_STATE_CHANNEL_OPERATIONAL
+            )
+
+        self._emit(
+            "conversation.opening",
+            peer=peer_mur_id,
+            conversation_id=result["conversation_id"],
+            channel_id=channel.channel_id,
+        )
+        return result
+
+    def confirm_conversation_open(
+        self, conversation_id: str, peer_mur_id: str
+    ) -> dict[str, Any]:
+        """El destinatario confirma la apertura de una conversación (OPENING -> OPEN)."""
+        with self._uow.session() as session:
+            conversation = (
+                session.query(Conversation)
+                .filter(Conversation.conversation_id == conversation_id)
+                .one_or_none()
+            )
+            if conversation is None:
+                raise Conflict(f"conversación {conversation_id} inexistente")
+            if conversation.peer_mur_id != peer_mur_id:
+                raise Conflict("la conversación no pertenece al par indicado")
+            if conversation.state != CONVO_STATE_OPENING:
+                raise Conflict(
+                    f"la conversación no está en estado OPENING (actual: {conversation.state})"
+                )
+            conversation.state = CONVO_STATE_OPEN
+            session.flush()
+            session.expunge(conversation)
+            result = self._conversation_to_dict(conversation)
+
+        self._emit(
+            "conversation.opened",
+            peer=peer_mur_id,
+            conversation_id=conversation_id,
+        )
+        return result
+
+    def close_conversation(
+        self, conversation_id: str, peer_mur_id: str, reason: str = ""
+    ) -> dict[str, Any]:
+        """Cierra una conversación bilateralmente (OPEN -> CLOSING -> CLOSED).
+
+        El canal y la relación permanecen disponibles.
+        """
+        with self._uow.session() as session:
+            conversation = (
+                session.query(Conversation)
+                .filter(Conversation.conversation_id == conversation_id)
+                .one_or_none()
+            )
+            if conversation is None:
+                raise Conflict(f"conversación {conversation_id} inexistente")
+            if conversation.peer_mur_id != peer_mur_id:
+                raise Conflict("la conversación no pertenece al par indicado")
+            if conversation.state not in (CONVO_STATE_OPEN,):
+                raise Conflict(
+                    f"la conversación no está abierta (actual: {conversation.state})"
+                )
+            conversation.state = CONVO_STATE_CLOSING
+            conversation.close_reason = reason[:500]
+            session.flush()
+
+            # Marcar como CLOSED (cierre bilateral asumido al confirmar)
+            conversation.state = CONVO_STATE_CLOSED
+            conversation.ended_at = iso(self._now())
+            session.flush()
+            session.expunge(conversation)
+            result = self._conversation_to_dict(conversation)
+
+        self._emit(
+            "conversation.closed",
+            peer=peer_mur_id,
+            conversation_id=conversation_id,
+            reason=reason,
+        )
+        return result
+
+    def get_conversation(
+        self, conversation_id: str
+    ) -> dict[str, Any] | None:
+        """Devuelve una conversación por su ID."""
+        with self._uow.session() as session:
+            conv = (
+                session.query(Conversation)
+                .filter(Conversation.conversation_id == conversation_id)
+                .one_or_none()
+            )
+            if conv:
+                session.expunge(conv)
+                return self._conversation_to_dict(conv)
+            return None
+
+    def list_conversations(
+        self, state: str | None = None, peer_mur_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Lista conversaciones, opcionalmente filtradas por estado y/o par."""
+        with self._uow.session() as session:
+            query = session.query(Conversation)
+            if state:
+                if state not in CONVO_STATES:
+                    raise Conflict(f"estado de conversación desconocido: {state}")
+                query = query.filter(Conversation.state == state)
+            if peer_mur_id:
+                query = query.filter(Conversation.peer_mur_id == peer_mur_id)
+            rows = query.order_by(Conversation.started_at.desc()).all()
+            return [self._conversation_to_dict(row) for row in rows]
+
+    # --------------------------------------------- validación bilateral completa
+    def establish_connection_bilaterally(
+        self,
+        peer_mur_id: str,
+        peer_profile: dict[str, Any],
+        presented_ik_b64: str,
+        endpoint: str = "",
+        auto_accept: bool = False,
+    ) -> dict[str, Any]:
+        """Ejecuta el flujo completo de validación bilateral de conexión.
+
+        Pasos:
+        1. Verificar que no está bloqueado
+        2. Verificar coherencia de claves
+        3. Crear/actualizar Relationship (estado social)
+        4. Crear o obtener CommunicationChannel
+        5. Avanzar estados de conexión: DISCOVERED -> IDENTIFIED -> REQUEST_SENT
+           -> VALIDATION_PENDING -> VALIDATED_BILATERALLY -> LINKED ->
+           CHANNEL_ESTABLISHED -> CHANNEL_OPERATIONAL
+        6. Devolver estado completo
+
+        Si auto_accept es False, la conexión se deja en VALIDATION_PENDING
+        para decisión del usuario.
+        """
+        if peer_mur_id == self._local.mur_id:
+            raise Conflict("un MUR no puede conectar consigo mismo")
+        self.assert_not_blocked(peer_mur_id)
+
+        # 1. Coherencia criptográfica
+        existing_rel = self.get(peer_mur_id)
+        if existing_rel and existing_rel.peer_ed25519_pub:
+            if existing_rel.peer_ed25519_pub != presented_ik_b64:
+                raise SecurityError(
+                    f"clave pública presentada por {peer_mur_id} no coincide con la registrada"
+                )
+
+        # 2. Actualizar/crear relación social
+        with self._uow.session() as session:
+            relationship = (
+                session.query(Relationship)
+                .filter(Relationship.peer_mur_id == peer_mur_id)
+                .one_or_none()
+            )
+            if relationship is None:
+                relationship = Relationship(
+                    id=new_uuid(),
+                    peer_mur_id=peer_mur_id,
+                    state=STATE_DISCOVERED,
+                    peer_profile=peer_profile,
+                    peer_ed25519_pub=presented_ik_b64,
+                    peer_x25519_pub=peer_profile.get("public_key_x25519", ""),
+                    capabilities=list(peer_profile.get("capabilities", [])),
+                    created_at=iso(self._now()),
+                    updated_at=iso(self._now()),
+                )
+                session.add(relationship)
+            else:
+                relationship.peer_profile = peer_profile
+                relationship.peer_ed25519_pub = presented_ik_b64
+                relationship.capabilities = list(peer_profile.get("capabilities", []))
+            # Avanzar relación a CONNECTED si no está bloqueada
+            if relationship.state != STATE_BLOCKED:
+                if relationship.state in (STATE_DISCOVERED, STATE_INVITED, STATE_PENDING):
+                    self._transition(relationship, STATE_CONNECTED)
+            session.flush()
+            session.expunge(relationship)
+
+        # 3. Crear o obtener canal de comunicación
+        channel = self.create_or_get_channel(
+            peer_mur_id, endpoint=endpoint, presented_ik_b64=presented_ik_b64
+        )
+
+        # 4. Avanzar estados de conexión
+        conn = self.get_channel(peer_mur_id)
+        states_sequence = [
+            CONN_STATE_IDENTIFIED,
+            CONN_STATE_REQUEST_SENT,
+            CONN_STATE_VALIDATION_PENDING,
+        ]
+        for target_state in states_sequence:
+            try:
+                conn = self.update_channel_state(
+                    peer_mur_id, target_state, endpoint=endpoint,
+                    presented_ik_b64=presented_ik_b64,
+                )
+            except Conflict:
+                # Ya estamos en ese estado o más adelante
+                pass
+
+        # 5. Si auto_accept, completar validación bilateral
+        if auto_accept:
+            for target_state in [
+                CONN_STATE_VALIDATED_BILATERALLY,
+                CONN_STATE_LINKED,
+                CONN_STATE_CHANNEL_ESTABLISHED,
+                CONN_STATE_CHANNEL_OPERATIONAL,
+            ]:
+                try:
+                    conn = self.update_channel_state(
+                        peer_mur_id, target_state
+                    )
+                except Conflict:
+                    pass
+        else:
+            # Dejar en VALIDATION_PENDING para decisión del usuario
+            try:
+                self.update_channel_state(peer_mur_id, CONN_STATE_VALIDATION_PENDING)
+            except Conflict:
+                pass
+
+        final_channel = self.get_channel(peer_mur_id)
+        final_rel = self.get(peer_mur_id)
+
+        self._emit(
+            "connection.established_bilaterally",
+            peer=peer_mur_id,
+            channel_id=final_channel["channel_id"] if final_channel else None,
+            auto_accept=auto_accept,
+        )
+
+        return {
+            "peer_mur_id": peer_mur_id,
+            "relationship": final_rel,
+            "channel": final_channel,
+            "auto_accept": auto_accept,
+        }
+
+    # --------------------------------------------- serializadores
+    @staticmethod
+    def _channel_to_dict(channel: CommunicationChannel) -> dict[str, Any]:
+        return {
+            "id": channel.id,
+            "channel_id": channel.channel_id,
+            "peer_mur_id": channel.peer_mur_id,
+            "state": channel.state,
+            "endpoint": channel.endpoint,
+            "peer_ed25519_pub": channel.peer_ed25519_pub,
+            "peer_x25519_pub": channel.peer_x25519_pub,
+            "capabilities": channel.capabilities or [],
+            "created_at": channel.created_at,
+            "updated_at": channel.updated_at,
+            "last_used_at": channel.last_used_at,
+            "note": channel.note,
+        }
+
+    @staticmethod
+    def _comm_req_to_dict(record: CommunicationRequest) -> dict[str, Any]:
+        return {
+            "id": record.id,
+            "request_id": record.request_id,
+            "peer_mur_id": record.peer_mur_id,
+            "state": record.state,
+            "channel_id": record.channel_id,
+            "conversation_id": record.conversation_id,
+            "purpose": record.purpose,
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+            "expires_at": record.expires_at,
+            "responded_at": record.responded_at,
+            "response_reason": record.response_reason,
+        }
+
+    @staticmethod
+    def _conversation_to_dict(conv: Conversation) -> dict[str, Any]:
+        return {
+            "id": conv.id,
+            "conversation_id": conv.conversation_id,
+            "channel_id": conv.channel_id,
+            "peer_mur_id": conv.peer_mur_id,
+            "state": conv.state,
+            "started_at": conv.started_at,
+            "ended_at": conv.ended_at,
+            "initiator_mur_id": conv.initiator_mur_id,
+            "close_reason": conv.close_reason,
+        }
+
+    # --------------------------------------------- círculos sociales
+    def create_circle(
+        self,
+        name: str,
+        circle_type: str = CIRCLE_TYPE_CUSTOM,
+        privacy: str = CIRCLE_PRIVACY_PRIVATE,
+        description: str = "",
+        is_temporary: bool = False,
+        expires_in_hours: int | None = None,
+    ) -> dict[str, Any]:
+        """Crea un círculo social propio."""
+        if circle_type not in CIRCLE_TYPES:
+            raise Conflict(f"tipo de círculo desconocido: {circle_type}")
+        if privacy not in CIRCLE_PRIVACIES:
+            raise Conflict(f"nivel de privacidad desconocido: {privacy}")
+
+        expires_at = None
+        if expires_in_hours is not None:
+            from datetime import timedelta
+
+            expires_at = iso(self._now() + timedelta(hours=expires_in_hours))
+
+        circle_id = new_uuid()
+        with self._uow.session() as session:
+            circle = Circle(
+                id=new_uuid(),
+                circle_id=circle_id,
+                name=name[:200],
+                description=description,
+                circle_type=circle_type,
+                privacy=privacy,
+                owner_mur_id=self._local.mur_id,
+                is_temporary=is_temporary,
+                expires_at=expires_at,
+                created_at=iso(self._now()),
+                updated_at=iso(self._now()),
+            )
+            session.add(circle)
+            # El creador es el owner
+            membership = CircleMembership(
+                id=new_uuid(),
+                circle_id=circle_id,
+                member_mur_id=self._local.mur_id,
+                role=CIRCLE_ROLE_OWNER,
+                state=MEMBERSHIP_ACTIVE,
+                joined_at=iso(self._now()),
+            )
+            session.add(membership)
+            session.flush()
+            session.expunge(circle)
+            result = self._circle_to_dict(circle)
+
+        self._emit(
+            "circle.created",
+            circle_id=circle_id,
+            circle_type=circle_type,
+            privacy=privacy,
+        )
+        return result
+
+    def list_circles(self) -> list[dict[str, Any]]:
+        """Lista los círculos a los que pertenece el MUR local."""
+        with self._uow.session() as session:
+            # Obtener IDs de círculos donde el MUR es miembro activo
+            memberships = (
+                session.query(CircleMembership)
+                .filter(
+                    CircleMembership.member_mur_id == self._local.mur_id,
+                    CircleMembership.state == MEMBERSHIP_ACTIVE,
+                )
+                .all()
+            )
+            circle_ids = [m.circle_id for m in memberships]
+            if not circle_ids:
+                return []
+            circles = (
+                session.query(Circle)
+                .filter(Circle.circle_id.in_(circle_ids))
+                .order_by(Circle.created_at.desc())
+                .all()
+            )
+            return [self._circle_to_dict(c) for c in circles]
+
+    def get_circle(self, circle_id: str) -> dict[str, Any] | None:
+        """Obtiene un círculo por su circle_id."""
+        with self._uow.session() as session:
+            circle = (
+                session.query(Circle)
+                .filter(Circle.circle_id == circle_id)
+                .one_or_none()
+            )
+            if circle:
+                session.expunge(circle)
+                return self._circle_to_dict(circle)
+            return None
+
+    def add_member_to_circle(
+        self, circle_id: str, member_mur_id: str, role: str = CIRCLE_ROLE_MEMBER
+    ) -> dict[str, Any]:
+        """Añade un miembro a un círculo (solo el owner o moderador)."""
+        if role not in CIRCLE_ROLES:
+            raise Conflict(f"rol de círculo desconocido: {role}")
+
+        with self._uow.session() as session:
+            circle = (
+                session.query(Circle)
+                .filter(Circle.circle_id == circle_id)
+                .one_or_none()
+            )
+            if circle is None:
+                raise Conflict(f"círculo {circle_id} inexistente")
+            if circle.owner_mur_id != self._local.mur_id:
+                # Verificar si es moderador
+                membership = (
+                    session.query(CircleMembership)
+                    .filter(
+                        CircleMembership.circle_id == circle_id,
+                        CircleMembership.member_mur_id == self._local.mur_id,
+                        CircleMembership.state == MEMBERSHIP_ACTIVE,
+                        CircleMembership.role.in_((CIRCLE_ROLE_OWNER, CIRCLE_ROLE_MODERATOR)),
+                    )
+                    .one_or_none()
+                )
+                if membership is None:
+                    raise Conflict("solo el owner o moderador puede añadir miembros")
+
+            # Verificar que el miembro no ya exista
+            existing = (
+                session.query(CircleMembership)
+                .filter(
+                    CircleMembership.circle_id == circle_id,
+                    CircleMembership.member_mur_id == member_mur_id,
+                )
+                .one_or_none()
+            )
+            if existing:
+                raise Conflict(f"{member_mur_id} ya es miembro del círculo")
+
+            membership = CircleMembership(
+                id=new_uuid(),
+                circle_id=circle_id,
+                member_mur_id=member_mur_id,
+                role=role,
+                state=MEMBERSHIP_PENDING,
+                joined_at=iso(self._now()),
+            )
+            session.add(membership)
+            session.flush()
+            session.expunge(membership)
+            result = {
+                "id": membership.id,
+                "circle_id": membership.circle_id,
+                "member_mur_id": membership.member_mur_id,
+                "role": membership.role,
+                "state": membership.state,
+                "joined_at": membership.joined_at,
+            }
+
+        self._emit(
+            "circle.member_added",
+            circle_id=circle_id,
+            member_mur_id=member_mur_id,
+            role=role,
+        )
+        return result
+
+    def accept_circle_invitation(
+        self, circle_id: str, member_mur_id: str
+    ) -> dict[str, Any]:
+        """Acepta una invitación a un círculo (pendiente → activo)."""
+        with self._uow.session() as session:
+            membership = (
+                session.query(CircleMembership)
+                .filter(
+                    CircleMembership.circle_id == circle_id,
+                    CircleMembership.member_mur_id == member_mur_id,
+                    CircleMembership.state == MEMBERSHIP_PENDING,
+                )
+                .one_or_none()
+            )
+            if membership is None:
+                raise Conflict(
+                    f"no hay invitación pendiente para {member_mur_id} en círculo {circle_id}"
+                )
+            membership.state = MEMBERSHIP_ACTIVE
+            session.flush()
+            session.expunge(membership)
+            result = {
+                "id": membership.id,
+                "circle_id": membership.circle_id,
+                "member_mur_id": membership.member_mur_id,
+                "role": membership.role,
+                "state": membership.state,
+            }
+
+        self._emit(
+            "circle.member_activated",
+            circle_id=circle_id,
+            member_mur_id=member_mur_id,
+        )
+        return result
+
+    def list_circle_members(self, circle_id: str) -> list[dict[str, Any]]:
+        """Lista los miembros activos de un círculo."""
+        with self._uow.session() as session:
+            memberships = (
+                session.query(CircleMembership)
+                .filter(
+                    CircleMembership.circle_id == circle_id,
+                    CircleMembership.state == MEMBERSHIP_ACTIVE,
+                )
+                .all()
+            )
+            return [
+                {
+                    "id": m.id,
+                    "circle_id": m.circle_id,
+                    "member_mur_id": m.member_mur_id,
+                    "role": m.role,
+                    "state": m.state,
+                    "joined_at": m.joined_at,
+                }
+                for m in memberships
+            ]
+
+    # --------------------------------------------- categorías de canal
+    def create_channel_category(
+        self,
+        name: str,
+        category_type: str = CIRCLE_TYPE_CUSTOM,
+        description: str = "",
+        is_public: bool = False,
+        requires_approval: bool = False,
+        max_members: int | None = None,
+    ) -> dict[str, Any]:
+        """Crea una categoría de canal especializada."""
+        if category_type not in CIRCLE_TYPES:
+            raise Conflict(f"tipo de categoría desconocido: {category_type}")
+
+        category_id = new_uuid()
+        with self._uow.session() as session:
+            category = ChannelCategory(
+                id=new_uuid(),
+                category_id=category_id,
+                name=name[:200],
+                description=description,
+                category_type=category_type,
+                is_public=is_public,
+                requires_approval=requires_approval,
+                max_members=max_members,
+                created_at=iso(self._now()),
+                updated_at=iso(self._now()),
+            )
+            session.add(category)
+            session.flush()
+            session.expunge(category)
+            result = self._category_to_dict(category)
+
+        self._emit(
+            "channel_category.created",
+            category_id=category_id,
+            category_type=category_type,
+        )
+        return result
+
+    def list_channel_categories(self) -> list[dict[str, Any]]:
+        """Lista las categorías de canal disponibles."""
+        with self._uow.session() as session:
+            rows = session.query(ChannelCategory).order_by(
+                ChannelCategory.created_at.desc()
+            ).all()
+            return [self._category_to_dict(c) for c in rows]
+
+    # --------------------------------------------- serializadores adicionales
+    @staticmethod
+    def _circle_to_dict(circle: Circle) -> dict[str, Any]:
+        return {
+            "id": circle.id,
+            "circle_id": circle.circle_id,
+            "name": circle.name,
+            "description": circle.description,
+            "circle_type": circle.circle_type,
+            "privacy": circle.privacy,
+            "owner_mur_id": circle.owner_mur_id,
+            "is_temporary": circle.is_temporary,
+            "expires_at": circle.expires_at,
+            "created_at": circle.created_at,
+            "updated_at": circle.updated_at,
+        }
+
+    @staticmethod
+    def _category_to_dict(category: ChannelCategory) -> dict[str, Any]:
+        return {
+            "id": category.id,
+            "category_id": category.category_id,
+            "name": category.name,
+            "description": category.description,
+            "category_type": category.category_type,
+            "is_public": category.is_public,
+            "requires_approval": category.requires_approval,
+            "max_members": category.max_members,
+            "created_at": category.created_at,
+            "updated_at": category.updated_at,
+        }
 
 
 def _loads_b64url(value: str) -> Any:

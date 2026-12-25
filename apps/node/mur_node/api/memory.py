@@ -14,7 +14,7 @@ from mur_transport import MessageType
 router = APIRouter(prefix="/api", tags=["memory-knowledge"])
 
 
-def _c(request) -> NodeContainer:
+def _c(request: Request) -> NodeContainer:
     return request.app.state.container
 
 
@@ -40,9 +40,30 @@ class KnowledgeShare(BaseModel):
     peer_mur_id: str
 
 
+class CreateMatch(BaseModel):
+    post_id: str
+    matcher_mur_id: str
+    matched_mur_id: str
+    score: int = 0
+    reason: str = ""
+
+
+# ============================================================================
+# Memoria individual - rutas estáticas primero
+# ============================================================================
+
+@router.get("/memory/search")
+def search_memory(request: Request, q: str, limit: int = 20) -> dict:
+    container = _c(request)
+    return {"results": container.memory.search(q, limit=limit)}
+
+
 @router.get("/memory")
 def list_memory(
-    request, category: str | None = None, privacy: str | None = None, limit: int = 100
+    request: Request,
+    category: str | None = None,
+    privacy: str | None = None,
+    limit: int = 100,
 ) -> dict:
     container = _c(request)
     return {"memories": container.memory.list(category=category, privacy=privacy, limit=limit)}
@@ -72,13 +93,16 @@ def delete_memory(request: Request, memory_id: str) -> dict:
     return {"deleted": memory_id}
 
 
-@router.get("/memory/search")
-def search_memory(request: Request, q: str, limit: int = 20) -> dict:
+# ============================================================================
+# Conocimiento compartido - rutas estáticas primero
+# ============================================================================
+
+@router.get("/knowledge/search")
+def search_knowledge(request: Request, q: str, limit: int = 20) -> dict:
     container = _c(request)
-    return {"results": container.memory.search(q, limit=limit)}
+    return {"results": container.knowledge.search(q, limit=limit)}
 
 
-# ------------------------------------------------------------- conocimiento
 @router.get("/knowledge")
 def list_knowledge(request: Request, limit: int = 100) -> dict:
     container = _c(request)
@@ -94,11 +118,49 @@ def create_knowledge(request: Request, payload: KnowledgeCreate) -> dict:
     return item
 
 
-@router.get("/knowledge/search")
-def search_knowledge(request: Request, q: str, limit: int = 20) -> dict:
+@router.post("/knowledge/match")
+def create_match(request: Request, payload: CreateMatch) -> dict:
     container = _c(request)
-    return {"results": container.knowledge.search(q, limit=limit)}
+    match = container.knowledge.create_match(
+        post_id=payload.post_id,
+        matcher_mur_id=payload.matcher_mur_id,
+        matched_mur_id=payload.matched_mur_id,
+        score=payload.score,
+        reason=payload.reason,
+    )
+    return match
 
+
+@router.get("/knowledge/matches")
+def list_matches(request: Request, post_id: str | None = None) -> dict:
+    container = _c(request)
+    from mur_knowledge.models import BoardMatch as BM
+
+    with container.uow.session() as session:
+        rows = session.query(BM)
+        if post_id:
+            rows = rows.filter(BM.post_id == post_id)
+        rows = rows.all()
+        return {
+            "matches": [
+                {
+                    "id": r.id,
+                    "post_id": r.post_id,
+                    "matcher_mur_id": r.matcher_mur_id,
+                    "matched_mur_id": r.matched_mur_id,
+                    "score": r.score,
+                    "reason": r.reason,
+                    "notified": r.notified,
+                    "created_at": r.created_at,
+                }
+                for r in rows
+            ]
+        }
+
+
+# ============================================================================
+# Conocimiento - rutas con parámetros (después de estáticas)
+# ============================================================================
 
 @router.get("/knowledge/{knowledge_id}")
 def get_knowledge(request: Request, knowledge_id: str) -> dict:
