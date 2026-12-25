@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MUR</string>
+    <string name="title_activity_main">MUR</string>
+    <string name="package_name">dev.mur.app</string>
+    <string name="custom_url_scheme">dev.mur.app</string>
+</resources>

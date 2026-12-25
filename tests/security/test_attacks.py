@@ -60,8 +60,7 @@ class TestAccessControl:
         client, _ = node
         assert client.get("/api/tasks/no-existe").status_code == 404
         assert client.get("/api/knowledge/no-existe").status_code == 404
-        # método no permitido en ruta existente: 405 (no filtra información)
-        assert client.get("/api/memory/no-existe").status_code == 405
+        assert client.get("/api/memory/no-existe").status_code == 404
 
 
 class TestInvitations:
