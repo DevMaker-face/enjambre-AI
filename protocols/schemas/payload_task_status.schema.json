@@ -1,0 +1,23 @@
+{
+  "properties": {
+    "collab_id": {
+      "title": "Collab Id",
+      "type": "string"
+    },
+    "task_id": {
+      "title": "Task Id",
+      "type": "string"
+    },
+    "state": {
+      "title": "State",
+      "type": "string"
+    }
+  },
+  "required": [
+    "collab_id",
+    "task_id",
+    "state"
+  ],
+  "title": "TaskStatusPayload",
+  "type": "object"
+}

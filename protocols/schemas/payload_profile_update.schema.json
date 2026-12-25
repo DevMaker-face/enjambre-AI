@@ -1,0 +1,14 @@
+{
+  "properties": {
+    "profile": {
+      "additionalProperties": true,
+      "title": "Profile",
+      "type": "object"
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "title": "ProfileUpdatePayload",
+  "type": "object"
+}

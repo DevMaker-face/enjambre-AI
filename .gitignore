@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+apps/web/dist/
+apps/web/.vite/
+apps/web/test-results/
+apps/web/playwright-report/
+
+# Datos y secretos de instancia (nunca al repositorio)
+data/
+data-node*/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+.env
+secrets.json
+*.murkey
+
+# Logs
+logs/
+*.log
+
+# OS
+Thumbs.db
+.DS_Store

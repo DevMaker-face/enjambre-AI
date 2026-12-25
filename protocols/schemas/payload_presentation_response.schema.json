@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "presentation_id": {
+      "title": "Presentation Id",
+      "type": "string"
+    },
+    "accepted": {
+      "title": "Accepted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "presentation_id",
+    "accepted"
+  ],
+  "title": "PresentationResponsePayload",
+  "type": "object"
+}

@@ -1,0 +1,13 @@
+{
+  "properties": {
+    "ref": {
+      "title": "Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ref"
+  ],
+  "title": "AckPayload",
+  "type": "object"
+}

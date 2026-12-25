@@ -1,0 +1,20 @@
+{
+  "properties": {
+    "capabilities": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Capabilities",
+      "type": "array"
+    },
+    "interests": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Interests",
+      "type": "array"
+    }
+  },
+  "title": "CapabilityAnnouncePayload",
+  "type": "object"
+}

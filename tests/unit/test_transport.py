@@ -1,0 +1,369 @@
+"""Pruebas unitarias de mur_transport con WebSockets falsos en memoria.
+
+Cubren: handshakeentrante/saliente, entrega con ACK, fallo de entrega sin
+ACK, replay de frames, deduplicación (idempotencia), rate limiting,
+expiración, límites de tamaño, cierre unilateral y suplantación en el
+handshake.
+"""
+
+import asyncio
+import json
+import os
+
+import pytest
+
+from mur_identity import IdentityStore
+from mur_kernel.errors import SecurityError
+from mur_security.primitives import generate_identity_keys
+from mur_transport import (
+    DeliveryFailed,
+    MessageType,
+    MurTransport,
+    TransportConfig,
+)
+from mur_transport.messages import MessagePayload
+
+
+class FakeWS:
+    """WebSocket en memoria: los textos enviados llegan a la bandeja del par."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.peer: "FakeWS | None" = None
+        self._inbox: asyncio.Queue = asyncio.Queue()
+        self.sent: list[str] = []
+        self.closed = False
+
+    async def send_text(self, data: str) -> None:
+        if self.closed or self.peer is None or self.peer.closed:
+            raise ConnectionError("websocket cerrado o sin par")
+        self.sent.append(data)
+        await self.peer._inbox.put(data)
+
+    async def receive_text(self) -> str:
+        item = await self._inbox.get()
+        if item is None:
+            raise ConnectionError("el par cerró la conexión")
+        return item
+
+    async def close(self, code: int = 1000) -> None:
+        self.closed = True
+        if self.peer is not None:
+            await self.peer._inbox.put(None)
+
+
+def _fast_config(**overrides) -> TransportConfig:
+    base = dict(
+        handshake_timeout=2.0,
+        ack_timeout=1.0,
+        max_retries=1,
+        retry_backoff_base=0.05,
+        connect_timeout=1.0,
+        heartbeat_interval=300.0,
+        rate_limit_strikes_before_close=1000,
+    )
+    base.update(overrides)
+    return TransportConfig(**base)
+
+
+class NodePair:
+    """Dos nodos MUR completos conectados por un par de FakeWS."""
+
+    def __init__(self, tmp_path, config_a=None, config_b=None):
+        store_a = IdentityStore(tmp_path / "a")
+        store_b = IdentityStore(tmp_path / "b")
+        self.id_a = store_a.load_or_create(name="A")
+        self.id_b = store_b.load_or_create(name="B")
+
+        self.ws_a = FakeWS("a")
+        self.ws_b = FakeWS("b")
+        self.ws_a.peer = self.ws_b
+        self.ws_b.peer = self.ws_a
+
+        self.events_a: list[tuple[str, dict]] = []
+        self.events_b: list[tuple[str, dict]] = []
+        self.incidents_a: list[dict] = []
+        self.incidents_b: list[dict] = []
+
+        async def connector_a(uri: str, timeout: float):
+            return self.ws_a
+
+        self.transport_a = MurTransport(
+            keys=self.id_a.keys,
+            mur_id=self.id_a.mur_id,
+            config=config_a or _fast_config(),
+            connector=connector_a,
+            get_peer_public_key=lambda mid: (
+                self.id_b.keys.ed25519_public_raw() if mid == self.id_b.mur_id else None
+            ),
+            get_peer_endpoint=lambda mid: "ws://test/ws" if mid == self.id_b.mur_id else None,
+            on_event=lambda kind, detail: self.events_a.append((kind, detail)),
+            on_incident=lambda cat, sev, detail: self.incidents_a.append(
+                {"category": cat, "severity": sev, **detail}
+            ),
+        )
+        self.transport_b = MurTransport(
+            keys=self.id_b.keys,
+            mur_id=self.id_b.mur_id,
+            config=config_b or _fast_config(),
+            get_peer_public_key=lambda mid: (
+                self.id_a.keys.ed25519_public_raw() if mid == self.id_a.mur_id else None
+            ),
+            on_event=lambda kind, detail: self.events_b.append((kind, detail)),
+            on_incident=lambda cat, sev, detail: self.incidents_b.append(
+                {"category": cat, "severity": sev, **detail}
+            ),
+        )
+        self.received_b: list = []
+        self.received_a: list = []
+
+        async def handler_b(envelope, conn):
+            self.received_b.append(envelope)
+
+        async def handler_a(envelope, conn):
+            self.received_a.append(envelope)
+
+        self.transport_a.register_handler(MessageType.MESSAGE, handler_a)
+        self.transport_b.register_handler(MessageType.MESSAGE, handler_b)
+
+    async def start_b_listener(self) -> asyncio.Task:
+        return asyncio.create_task(self.transport_b.handle_incoming_ws(self.ws_b))
+
+    async def connect(self) -> None:
+        await self.transport_a.ensure_connection(self.id_b.mur_id)
+
+    async def shutdown(self) -> None:
+        await self.transport_a.shutdown()
+        await self.transport_b.shutdown()
+
+
+@pytest.fixture
+def pair(tmp_path):
+    return NodePair(tmp_path)
+
+
+def _enc_frames(ws: FakeWS) -> list[dict]:
+    return [json.loads(s) for s in ws.sent if json.loads(s).get("t") == "enc"]
+
+
+async def _wait_received(received: list, count: int, timeout: float = 2.0) -> bool:
+    """Espera a que los handlers desacoplados procesen N mensajes."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        if len(received) >= count:
+            return True
+        await asyncio.sleep(0.02)
+    return False
+
+
+class TestHandshakeAndDelivery:
+    async def test_handshake_then_message_with_ack(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        envelope = await pair.transport_a.send(
+            pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="hola B")
+        )
+        assert await _wait_received(pair.received_b, 1)
+        assert pair.received_b[0].payload["text"] == "hola B"
+        assert pair.received_b[0].id == envelope.id
+        # send() sólo retorna si recibió el ACK (los frames van cifrados)
+        assert len(_enc_frames(pair.ws_b)) >= 1
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_bidirectional_reply_over_established_session(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+
+        async def reply_handler(envelope, conn):
+            await pair.transport_b.send(
+                pair.id_a.mur_id,
+                MessageType.MESSAGE,
+                MessagePayload(text="eco: " + envelope.payload["text"]),
+            )
+
+        pair.transport_b.register_handler(MessageType.MESSAGE, reply_handler)
+        await pair.transport_a.send(
+            pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="ping")
+        )
+        # esperar el eco (llega al handler A)
+        for _ in range(50):
+            if pair.received_a:
+                break
+            await asyncio.sleep(0.05)
+        assert pair.received_a and pair.received_a[0].payload["text"] == "eco: ping"
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_delivery_fails_without_listener(self, pair):
+        # B no escucha: el handshake falla y la entrega agota los reintentos
+        with pytest.raises(DeliveryFailed):
+            await pair.transport_a.send(
+                pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="x")
+            )
+
+    async def test_inbound_impersonation_rejected(self, tmp_path):
+        # B espera la clave pública de A, pero A presenta otra distinta
+        store_a = IdentityStore(tmp_path / "a")
+        store_b = IdentityStore(tmp_path / "b")
+        id_a = store_a.load_or_create(name="A")
+        id_b = store_b.load_or_create(name="B")
+        ws_a, ws_b = FakeWS("a"), FakeWS("b")
+        ws_a.peer, ws_b.peer = ws_b, ws_a
+        incidents_b: list[dict] = []
+        transport_a = MurTransport(
+            keys=id_a.keys, mur_id=id_a.mur_id, config=_fast_config(),
+            connector=lambda uri, timeout: asyncio.sleep(0, result=ws_a),
+            get_peer_public_key=lambda mid: id_b.keys.ed25519_public_raw(),
+            get_peer_endpoint=lambda mid: "ws://test/ws",
+        )
+        transport_b = MurTransport(
+            keys=id_b.keys, mur_id=id_b.mur_id, config=_fast_config(),
+            get_peer_public_key=lambda mid: os.urandom(32),  # clave equivocada
+            on_incident=lambda cat, sev, detail: incidents_b.append({"cat": cat, **detail}),
+        )
+        listener = asyncio.create_task(transport_b.handle_incoming_ws(ws_b))
+        await asyncio.sleep(0.1)
+        with pytest.raises((DeliveryFailed, ConnectionError, OSError)):
+            await transport_a.send(id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="x"))
+        await asyncio.sleep(0.2)
+        assert any("inbound_handshake" in str(i) for i in incidents_b)
+        await transport_a.shutdown()
+        await transport_b.shutdown()
+        listener.cancel()
+
+
+class TestMessageValidation:
+    async def test_replayed_frame_rejected(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        await pair.transport_a.send(
+            pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="uno")
+        )
+        frames = _enc_frames(pair.ws_a)
+        assert frames, "debe existir al menos un frame cifrado"
+        # reinyectar un frame capturado (replay a nivel de sesión)
+        await pair.ws_b._inbox.put(json.dumps(frames[0]))
+        await asyncio.sleep(0.2)
+        assert any(
+            i.get("stage") == "frame_open" for i in pair.incidents_b
+        ), "el replay debe generar un incidente de seguridad"
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_duplicate_envelope_is_idempotent(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        await pair.transport_a.send(
+            pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="dedup")
+        )
+        assert await _wait_received(pair.received_b, 1)
+        conn_b = pair.transport_b._established_conn(pair.id_a.mur_id)
+        assert conn_b is not None
+        env_dict = pair.received_b[0].model_dump(by_alias=True, mode="json")
+        frames_before = len(_enc_frames(pair.ws_b))
+        # reentrega del mismo envelope (mismo id): no se reprocesa, se re-ACK
+        await pair.transport_b._dispatch(env_dict, conn_b)
+        await pair.transport_b._dispatch(env_dict, conn_b)
+        assert len(pair.received_b) == 1
+        frames_after = _enc_frames(pair.ws_b)
+        assert len(frames_after) == frames_before + 2  # dos ACK nuevos
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_expired_envelope_rejected(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        with pytest.raises(DeliveryFailed):
+            await pair.transport_a.send(
+                pair.id_b.mur_id,
+                MessageType.MESSAGE,
+                MessagePayload(text="tarde"),
+                ttl_seconds=-30,
+            )
+        assert any(
+            "caducado" in str(i.get("error", "")) for i in pair.incidents_b
+        )
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_oversized_message_rejected(self, tmp_path):
+        pair = NodePair(
+            tmp_path,
+            config_a=_fast_config(max_message_bytes=1_000_000),
+            config_b=_fast_config(max_message_bytes=100),
+        )
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        with pytest.raises(DeliveryFailed):
+            await pair.transport_a.send(
+                pair.id_b.mur_id,
+                MessageType.MESSAGE,
+                MessagePayload(text="x" * 2000),
+            )
+        assert any(
+            i.get("stage") in ("frame_size", "envelope") for i in pair.incidents_b
+        )
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_rate_limit_drops_excess(self, tmp_path):
+        pair = NodePair(
+            tmp_path,
+            config_b=_fast_config(rate_limit_per_min=3),
+        )
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        delivered = 0
+        for i in range(6):
+            try:
+                await pair.transport_a.send(
+                    pair.id_b.mur_id, MessageType.MESSAGE, MessagePayload(text=f"m{i}")
+                )
+                delivered += 1
+            except DeliveryFailed:
+                break
+        assert delivered == 3
+        assert await _wait_received(pair.received_b, 3)
+        assert len(pair.received_b) == 3
+        assert any(i.get("stage") == "rate_limit" for i in pair.incidents_b)
+        await pair.shutdown()
+        listener.cancel()
+
+
+class TestSessionLifecycle:
+    async def test_unilateral_close(self, pair):
+        listener = await pair.start_b_listener()
+        await pair.connect()
+        await pair.transport_a.close_peer(pair.id_b.mur_id, "adiós")
+        await asyncio.sleep(0.2)
+        assert any(
+            kind == "session.closed_remote" for kind, _ in pair.events_b
+        ), "B debe respetar el cierre unilateral"
+        status = pair.transport_b.connections_status()
+        assert all(c["state"] == "closed" for c in status) or not status
+        await pair.shutdown()
+        listener.cancel()
+
+    async def test_outbound_cross_check_rejects_wrong_key(self, tmp_path):
+        # A espera una clave de B distinta a la real -> el handshake saliente falla
+        store_a = IdentityStore(tmp_path / "a")
+        store_b = IdentityStore(tmp_path / "b")
+        id_a = store_a.load_or_create(name="A")
+        id_b = store_b.load_or_create(name="B")
+        ws_a, ws_b = FakeWS("a"), FakeWS("b")
+        ws_a.peer, ws_b.peer = ws_b, ws_a
+        transport_a = MurTransport(
+            keys=id_a.keys, mur_id=id_a.mur_id, config=_fast_config(),
+            connector=lambda uri, timeout: asyncio.sleep(0, result=ws_a),
+            get_peer_public_key=lambda mid: os.urandom(32),  # clave equivocada
+            get_peer_endpoint=lambda mid: "ws://test/ws",
+        )
+        transport_b = MurTransport(keys=id_b.keys, mur_id=id_b.mur_id, config=_fast_config())
+        listener = asyncio.create_task(transport_b.handle_incoming_ws(ws_b))
+        await asyncio.sleep(0.1)
+        with pytest.raises((DeliveryFailed, SecurityError, ConnectionError)):
+            await transport_a.send(id_b.mur_id, MessageType.MESSAGE, MessagePayload(text="x"))
+        await transport_a.shutdown()
+        await transport_b.shutdown()
+        listener.cancel()

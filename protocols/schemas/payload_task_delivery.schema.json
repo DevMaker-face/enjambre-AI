@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "TaskEvidence": {
+      "description": "Evidencia de ejecución real (no de una respuesta que 'afirma' ejecutarse).",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "provider": {
+          "default": "",
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt_hash": {
+          "default": "",
+          "title": "Prompt Hash",
+          "type": "string"
+        },
+        "response_hash": {
+          "default": "",
+          "title": "Response Hash",
+          "type": "string"
+        },
+        "executed_at": {
+          "default": "",
+          "title": "Executed At",
+          "type": "string"
+        },
+        "simulated": {
+          "default": false,
+          "title": "Simulated",
+          "type": "boolean"
+        },
+        "extra": {
+          "additionalProperties": true,
+          "title": "Extra",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "TaskEvidence",
+      "type": "object"
+    },
+    "TaskResult": {
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "output": {
+          "default": "",
+          "title": "Output",
+          "type": "string"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "error": {
+          "default": "",
+          "title": "Error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "title": "TaskResult",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "collab_id": {
+      "title": "Collab Id",
+      "type": "string"
+    },
+    "task_id": {
+      "title": "Task Id",
+      "type": "string"
+    },
+    "origin_mur_id": {
+      "title": "Origin Mur Id",
+      "type": "string"
+    },
+    "result": {
+      "$ref": "#/$defs/TaskResult"
+    },
+    "duration_ms": {
+      "default": 0,
+      "title": "Duration Ms",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "collab_id",
+    "task_id",
+    "origin_mur_id",
+    "result"
+  ],
+  "title": "TaskDeliveryPayload",
+  "type": "object"
+}

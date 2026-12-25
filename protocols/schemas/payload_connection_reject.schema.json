@@ -1,0 +1,11 @@
+{
+  "properties": {
+    "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "title": "ConnectionRejectPayload",
+  "type": "object"
+}

@@ -1,0 +1,136 @@
+# Seguridad de MUR: diseño y modelo de amenazas
+
+## 1. Activos a proteger
+
+| Activo | Dónde vive | Protecciones |
+|--------|-----------|--------------|
+| Claves privadas (Ed25519, X25519) | `<data_dir>/keys.json` (0600) | nunca se transmiten, registran ni exportan sin cifrado |
+| Identidad (mur_id, perfil) | `identity.json` | mur_id derivado de la clave pública; verificación fuera de banda por fingerprint |
+| Memoria individual | `mur.db` (tabla memories) | privacidad PRIVATE por defecto; nunca compartible automáticamente |
+| Secretos de proveedores | env o `secrets.json` (0600) | enmascarados en UI/logs; jamás en la DB ni en mensajes |
+| Relaciones y bloqueos | `mur.db` | bloqueos prevalecen sobre todo tráfico y decisión |
+| Token de API REST | `api_token` (0600) | Bearer en toda la API local; comparación en tiempo constante |
+
+## 2. Criptografía (sin primitivas propias)
+
+Todo se delega en la librería `cryptography` (versiones fijadas por
+`pyproject.toml`):
+
+- **Ed25519**: identidad y firmas (handshake, invitaciones).
+- **X25519**: acuerdo de claves de sesión. **Las claves de firma nunca se
+  reutilizan para cifrado** (separación explícita de claves).
+- **HKDF-SHA256**: derivación de claves de sesión ligadas al transcript
+  del handshake (salt = SHA-256 de `hs1||hs2`); una clave AEAD por
+  dirección + prefijos de nonce únicos por sesión.
+- **AES-256-GCM**: AEAD con nonce determinista `prefijo_sesion(4B) ||
+  secuencia(8B)`. Sin reutilización de nonce: el prefijo cambia por
+  sesión y la secuencia crece por mensaje.
+- **scrypt + AES-256-GCM**: archivo de identidad exportada (MURKEY1),
+  con AAD que vincula los parámetros del encabezado.
+
+## 3. Handshake MUR-HS-V1 (resumen)
+
+```
+C → S: hs1 {cid, mid, ik, ak, ts, sig_C}     sig_C = Ed25519(sign, canonical(payload))
+S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
+```
+
+- La firma de `hs2` cubre el hash de `hs1` (binding de transcript): un
+  tercero no puede inyectar ni reemplazar el hello.
+- Ambas partes verifican firmas y **contrastan las claves presentadas
+  contra el registro social** (`cross_check_public_key`): si existen y no
+  coinciden → incidente crítico y corte.
+- Claves de sesión: `HKDF(X25519(own_x_sk, peer_x_pk), salt=SHA256(transcript),
+  info=roles)` → `key_i2r`, `key_r2i`, prefijos de nonce.
+- Tras el handshake, todo frame es `{"t":"enc","c":cid,"s":seq,"d":...}`
+  con secuencia **estrictamente creciente** por dirección: replay y
+  reordenación se rechazan (`SecureSession.open`).
+
+## 4. Modelo de amenazas
+
+### Amenazas mitigadas
+
+| Amenaza | Mitigación |
+|---------|-----------|
+| Suplantación de identidad en handshake | firmas Ed25519 + cross-check con claves registradas |
+| Suplantación en solicitudes de conexión | perfil.mur_id debe coincidir con la identidad de la sesión; incidente `impersonation_attempt` |
+| Replay de frames/capturas | secuencia estricta AEAD + dedup por envelope id |
+| Mensajes caducados/reordenados | expiración opcional por envelope + secuencia creciente |
+| Invitaciones falsas/tampered | firma Ed25519 del payload canónico + caducidad + revocación |
+| Auto-conexión no autorizada | aceptación solo con política explícita + invitación válida, o decisión del usuario |
+| Pares bloqueados | bloqueo prevalece: rechaza conexiones, colaboraciones y descarta mensajería entrante con incidente |
+| Abuso de solicitudes | rate limit por par (token bucket 60/min por defecto) + strikes que cierran la conexión |
+| Mensajes oversized | límite de tamaño por política (256 KiB por defecto) en frame y envelope |
+| Ejecución remota arbitraria | prohibida en gobernanza (regla dura); solo herramientas locales en lista blanca |
+| Fuga de secretos | claves API solo en env/secrets.json (0600); enmascaradas en UI; jamás en logs, DB, exportaciones ni mensajes; pruebas lo verifican |
+| Memoria privada compartida | PRIVACY por defecto; `shareable()` excluye PRIVATE; regla dura en gobernanza |
+| Resultados delegados fabricados | evidencia con hashes prompt/response recalculables por el verificador; entrega inconsistente → rechazo + incidente |
+| Ciclos de delegación | `path` + tope de profundidad (configurable, duro ≤2) + tope de participantes (duro 3) |
+| Acceso no autorizado a la API local | token Bearer por instancia (tiempo constante), generado en el primer arranque |
+| Logs con secretos | logging JSON con enmascarado; prueba automática de no-filtración |
+
+### Amenazas NO mitigadas (límites honestos)
+
+- **Sin perfecta seguridad hacia delante (PFS)**: el acuerdo es
+  X25519 estático-estático. Si se comprometen las claves de largo plazo,
+  sesiones pasadas pueden descifrarse. Mitigación futura: claves
+  efímeras por sesión (patrón Noise_XX) o Double Ratchet.
+- **Confianza de primer uso (TOFU)**: en el primer contacto, la clave se
+  acepta porque la invitación/anuncio llegó por un canal fuera de banda.
+  El fingerprint del perfil permite verificación humana; no hay CA ni
+  web-of-trust en el MVP.
+- **mDNS es información, no identidad**: los anuncios LAN llevan la
+  huella de la clave pública (TOFU); no autentican por sí solos.
+- **API local en loopback asume máquina confiable**: el token protege
+  contra otros procesos/usuarios; no hay multi-usuario ni roles en el MVP.
+- **SQLite un solo escritor**: la concurrencia se maneja con WAL y
+  busy_timeout; no es una base distribuida (no lo pretende ser).
+- **Secretos en disco 0600**: protegen contra otros usuarios del sistema,
+  no contra un atacante con acceso al usuario. Cifrado en reposo con
+  master-key es trabajo futuro.
+- **TLS opcional**: el cifrado extremo a extremo (AEAD) cubre
+  confidencialidad e integridad del contenido entre nodos incluso sin
+  TLS. Para despliegues remotos se recomienda además TLS (wss://) para
+  proteger metadatos y dificultar scraping trivial; el MVP demo usa red
+  local/bridge.
+
+## 5. Conectividad remota
+
+El MVP está diseñado para **red local** (LAN o bridge de Docker). Un
+WebSocket **no** es una solución automática de conectividad P2P universal:
+
+- Detrás de NAT simétrica/CGNAT se requiere NAT traversal (ICE/STUN/TURN)
+  o un relay confiable. El servicio de señalización incluido
+  (`infrastructure/signaling`) es un esqueleto experimental: reenvía
+  frames sin interpretarlos y **no** implementa holes punching.
+- Despliegues remotos deben usar TLS (certificados válidos), firewall
+  restrictivo y disponibilidad explícita del nodo.
+- Las identidades y el cifrado E2E no dependen del relay: solo el
+  transporte lo usa.
+
+## 6. Gobernanza: jerarquía no anulable
+
+```
+1. Restricciones de seguridad (código duro):   nunca anulables
+2. Permisos del usuario (política persistida): solo aprietan
+3. Políticas del MUR:                          solo aprietan
+4. Acuerdos de colaboración:                   solo aprietan
+5. Preferencias operativas:                    siempre por debajo
+```
+
+`GovernanceService.check` evalúa en ese orden. Los límites duros
+(participantes ≤3, profundidad ≤2, no-ejecución-remota, privacidad,
+bloqueos) están en código y las pruebas verifican que ni las políticas
+ni los acuerdos pueden excederlos.
+
+## 7. Verificación
+
+- `tests/unit/test_security.py`: firmas, AEAD, sesiones, handshake,
+  suplantación, transcript binding, secretos.
+- `tests/security/`: ataques a nivel de nodo (tokens, invitaciones
+  tampered/caducadas, fuga de secretos en logs/DB/UI, exportación
+  cifrada, endurecimiento anti-suplantación en handlers).
+- `tests/integration/test_two_nodes.py`: bloqueo prevalece sobre
+  mensajería; relaciones solo por invitación aceptada.
+- Prueba automática de que el export de identidad no contiene claves en
+  claro ni la passphrase.

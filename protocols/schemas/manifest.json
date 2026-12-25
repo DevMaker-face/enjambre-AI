@@ -1,0 +1,26 @@
+{
+  "protocol_version": "1.0",
+  "payloads": {
+    "MessageType.PING": "payload_ping.schema.json",
+    "MessageType.PONG": "payload_pong.schema.json",
+    "MessageType.ACK": "payload_ack.schema.json",
+    "MessageType.ERROR": "payload_error.schema.json",
+    "MessageType.SESSION_CLOSE": "payload_session_close.schema.json",
+    "MessageType.CONNECTION_REQUEST": "payload_connection_request.schema.json",
+    "MessageType.CONNECTION_ACCEPT": "payload_connection_accept.schema.json",
+    "MessageType.CONNECTION_REJECT": "payload_connection_reject.schema.json",
+    "MessageType.PROFILE_UPDATE": "payload_profile_update.schema.json",
+    "MessageType.CAPABILITY_ANNOUNCE": "payload_capability_announce.schema.json",
+    "MessageType.PRESENTATION": "payload_presentation.schema.json",
+    "MessageType.PRESENTATION_RESPONSE": "payload_presentation_response.schema.json",
+    "MessageType.MESSAGE": "payload_message.schema.json",
+    "MessageType.COLLAB_REQUEST": "payload_collab_request.schema.json",
+    "MessageType.COLLAB_RESPONSE": "payload_collab_response.schema.json",
+    "MessageType.TASK_DELIVERY": "payload_task_delivery.schema.json",
+    "MessageType.TASK_CANCEL": "payload_task_cancel.schema.json",
+    "MessageType.TASK_STATUS": "payload_task_status.schema.json",
+    "MessageType.KNOWLEDGE_SHARE": "payload_knowledge_share.schema.json",
+    "MessageType.KNOWLEDGE_QUERY": "payload_knowledge_query.schema.json",
+    "MessageType.KNOWLEDGE_RESPONSE": "payload_knowledge_response.schema.json"
+  }
+}

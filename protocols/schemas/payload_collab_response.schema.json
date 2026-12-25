@@ -1,0 +1,40 @@
+{
+  "properties": {
+    "decision": {
+      "title": "Decision",
+      "type": "string"
+    },
+    "collab_id": {
+      "title": "Collab Id",
+      "type": "string"
+    },
+    "task_id": {
+      "title": "Task Id",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+    },
+    "proposed_deadline": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Proposed Deadline"
+    }
+  },
+  "required": [
+    "decision",
+    "collab_id",
+    "task_id"
+  ],
+  "title": "CollabResponsePayload",
+  "type": "object"
+}

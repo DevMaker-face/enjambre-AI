@@ -1,0 +1,47 @@
+{
+  "properties": {
+    "knowledge_id": {
+      "title": "Knowledge Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "body": {
+      "title": "Body",
+      "type": "string"
+    },
+    "permissions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Permissions",
+      "type": "array"
+    },
+    "provenance": {
+      "additionalProperties": true,
+      "title": "Provenance",
+      "type": "object"
+    },
+    "tags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "author_mur_id": {
+      "default": "",
+      "title": "Author Mur Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "knowledge_id",
+    "title",
+    "body"
+  ],
+  "title": "KnowledgeSharePayload",
+  "type": "object"
+}

@@ -1,0 +1,69 @@
+# ============================================================
+# MUR — entorno de demostración con TRES instancias independientes
+#
+# Cada nodo tiene su propio contenedor, volumen (identidad, base
+# de datos, memoria y secretos) y puerto. La PWA se sirve desde cada
+# nodo en su propio puerto.
+#
+# Nota: mDNS no funciona en redes bridge de Docker (sin multicast);
+# el descubrimiento entre nodos se hace con invitaciones firmadas
+# (guía paso a paso en docs/THREE_MUR_GUIDE.md).
+#
+#     docker compose up --build
+#     # Alfa: http://127.0.0.1:8101  (token: docker exec mur-alfa cat /data/api_token)
+#     # Beta: http://127.0.0.1:8102
+#     # Gamma: http://127.0.0.1:8103
+# ============================================================
+services:
+  mur-alfa:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.node
+    container_name: mur-alfa
+    environment:
+      MUR_DATA_DIR: /data
+      MUR_NAME: Alfa
+      MUR_CAPABILITIES: summarization
+      MUR_MDNS_ENABLED: "false"
+    ports:
+      - "8101:8101"
+    volumes:
+      - mur-alfa-data:/data
+    restart: unless-stopped
+
+  mur-beta:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.node
+    container_name: mur-beta
+    environment:
+      MUR_DATA_DIR: /data
+      MUR_NAME: Beta
+      MUR_CAPABILITIES: translation
+      MUR_MDNS_ENABLED: "false"
+    ports:
+      - "8102:8101"
+    volumes:
+      - mur-beta-data:/data
+    restart: unless-stopped
+
+  mur-gamma:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.node
+    container_name: mur-gamma
+    environment:
+      MUR_DATA_DIR: /data
+      MUR_NAME: Gamma
+      MUR_CAPABILITIES: review
+      MUR_MDNS_ENABLED: "false"
+    ports:
+      - "8103:8101"
+    volumes:
+      - mur-gamma-data:/data
+    restart: unless-stopped
+
+volumes:
+  mur-alfa-data:
+  mur-beta-data:
+  mur-gamma-data:

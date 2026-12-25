@@ -1,0 +1,26 @@
+{
+  "properties": {
+    "profile": {
+      "additionalProperties": true,
+      "title": "Profile",
+      "type": "object"
+    },
+    "invite_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Invite Id"
+    }
+  },
+  "required": [
+    "profile"
+  ],
+  "title": "ConnectionAcceptPayload",
+  "type": "object"
+}

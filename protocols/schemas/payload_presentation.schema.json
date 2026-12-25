@@ -1,0 +1,30 @@
+{
+  "properties": {
+    "presentation_id": {
+      "title": "Presentation Id",
+      "type": "string"
+    },
+    "presenter_profile": {
+      "additionalProperties": true,
+      "title": "Presenter Profile",
+      "type": "object"
+    },
+    "counterpart_profile": {
+      "additionalProperties": true,
+      "title": "Counterpart Profile",
+      "type": "object"
+    },
+    "message": {
+      "default": "",
+      "title": "Message",
+      "type": "string"
+    }
+  },
+  "required": [
+    "presentation_id",
+    "presenter_profile",
+    "counterpart_profile"
+  ],
+  "title": "PresentationPayload",
+  "type": "object"
+}

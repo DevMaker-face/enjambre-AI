@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+# ============================================================
+# MUR — imagen de nodo (Python 3.12) con la PWA compilada
+# ============================================================
+
+# ---------- etapa 1: construcción de la PWA ----------
+FROM node:20-alpine AS web
+WORKDIR /web
+COPY apps/web/package.json ./
+RUN npm install --no-audit --no-fund
+COPY apps/web ./
+RUN npm run build
+
+# ---------- etapa 2: nodo MUR ----------
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MUR_DATA_DIR=/data \
+    MUR_HOST=0.0.0.0 \
+    MUR_PORT=8101 \
+    MUR_MDNS_ENABLED=false
+
+COPY pyproject.toml README.md alembic.ini ./
+COPY packages ./packages
+COPY apps/node ./apps/node
+COPY migrations ./migrations
+COPY --from=web /web/dist ./apps/web/dist
+
+RUN pip install .
+
+VOLUME ["/data"]
+EXPOSE 8101
+
+HEALTHCHECK --interval=15s --timeout=3s --retries=5 \
+    CMD python -c "import os, urllib.request, sys; url=f'http://127.0.0.1:{os.environ.get(\"MUR_PORT\", \"8101\")}/api/system/health'; sys.exit(0 if urllib.request.urlopen(url, timeout=2).status == 200 else 1)"
+
+CMD ["python", "-m", "mur_node"]

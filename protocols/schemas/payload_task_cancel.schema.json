@@ -1,0 +1,23 @@
+{
+  "properties": {
+    "collab_id": {
+      "title": "Collab Id",
+      "type": "string"
+    },
+    "task_id": {
+      "title": "Task Id",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "collab_id",
+    "task_id"
+  ],
+  "title": "TaskCancelPayload",
+  "type": "object"
+}

@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "MessageType": {
+      "enum": [
+        "PING",
+        "PONG",
+        "ACK",
+        "ERROR",
+        "SESSION_CLOSE",
+        "CONNECTION_REQUEST",
+        "CONNECTION_ACCEPT",
+        "CONNECTION_REJECT",
+        "PROFILE_UPDATE",
+        "CAPABILITY_ANNOUNCE",
+        "PRESENTATION",
+        "PRESENTATION_RESPONSE",
+        "MESSAGE",
+        "COLLAB_REQUEST",
+        "COLLAB_RESPONSE",
+        "TASK_DELIVERY",
+        "TASK_CANCEL",
+        "TASK_STATUS",
+        "KNOWLEDGE_SHARE",
+        "KNOWLEDGE_QUERY",
+        "KNOWLEDGE_RESPONSE"
+      ],
+      "title": "MessageType",
+      "type": "string"
+    }
+  },
+  "description": "Envelope de protocolo; la forma canónica sobre el cable.",
+  "properties": {
+    "v": {
+      "default": "1.0",
+      "title": "V",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "from": {
+      "title": "From",
+      "type": "string"
+    },
+    "to": {
+      "title": "To",
+      "type": "string"
+    },
+    "type": {
+      "$ref": "#/$defs/MessageType"
+    },
+    "ts": {
+      "title": "Ts",
+      "type": "string"
+    },
+    "conv_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Conv Id"
+    },
+    "expires_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expires At"
+    },
+    "payload": {
+      "additionalProperties": true,
+      "title": "Payload",
+      "type": "object"
+    },
+    "auth": {
+      "additionalProperties": true,
+      "title": "Auth",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "from",
+    "to",
+    "type",
+    "ts"
+  ],
+  "title": "Envelope",
+  "type": "object"
+}
