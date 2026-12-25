@@ -25,6 +25,7 @@ from mur_kernel.events import EventBus
 from mur_kernel.ids import new_uuid
 from mur_cognition.evaluator import Evaluator
 from mur_cognition.models import (
+    TERMINAL_TASK_STATES,
     TASK_CANCELLED,
     TASK_COMPLETED,
     TASK_CREATED,
@@ -443,6 +444,39 @@ class TaskEngine:
             except Exception:  # noqa: BLE001
                 log.exception("fallo consultando conocimiento compartido")
         return "\n\n".join(parts)
+
+    # ---------------------------------------------------------- mantenimiento
+    def prune_terminal_tasks(self, retention_days: float = 7.0, max_terminal: int = 5000) -> int:
+        """Poda tareas terminadas antiguas: la cola no crece indefinidamente.
+
+        Conserva las ``max_terminal`` más recientes y elimina el resto de
+        las que superen ``retention_days`` desde su última actualización.
+        Las tareas NO terminadas nunca se tocan.
+        """
+        from datetime import timedelta
+
+        cutoff = utcnow() - timedelta(days=retention_days)
+        removed = 0
+        with self._uow.session() as session:
+            rows = (
+                session.query(TaskSpec)
+                .filter(TaskSpec.status.in_(TERMINAL_TASK_STATES))
+                .order_by(TaskSpec.updated_at.desc())
+                .all()
+            )
+            for index, row in enumerate(rows):
+                try:
+                    updated = parse_iso(row.updated_at)
+                except ValueError:
+                    updated = cutoff
+                too_old = updated < cutoff
+                beyond_cap = index >= max_terminal
+                if too_old or beyond_cap:
+                    session.delete(row)
+                    removed += 1
+        if removed:
+            log.info("poda de cola: %s tareas terminadas eliminadas", removed)
+        return removed
 
     # ------------------------------------------------------- transiciones
     def _complete(self, task: dict[str, Any], result: dict[str, Any], evaluation: dict) -> None:

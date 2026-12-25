@@ -112,11 +112,13 @@ def env(tmp_path):
         obs=obs, memory=memory,
         get_local_capabilities=lambda: identity.profile.capabilities,
     )
+    from mur_transport import MessageStore
+
     return SimpleNamespace(
         data_dir=data_dir, uow=uow, identity=identity, bus=bus, gov=gov,
         memory=memory, knowledge=knowledge, social=social, obs=obs,
         router=router, evaluator=evaluator, tools=tools, engine=task_engine,
-        transport=transport, coop=coop,
+        transport=transport, coop=coop, messages=MessageStore(uow),
     )
 
 
@@ -396,6 +398,69 @@ class TestTaskEngine:
         assert env.engine.get_task(task["id"])["status"] == "CANCELLED"
         with pytest.raises(Conflict):
             env.engine.cancel_task(task["id"])
+
+
+class TestMaintenance:
+    def test_prune_terminal_tasks_keeps_recent(self, env):
+        from datetime import timedelta
+
+        from mur_cognition.models import TaskSpec
+
+        old_ts = iso(utcnow() - timedelta(days=10))
+        new_ts = iso(utcnow())
+        with env.uow.session() as session:
+            session.add(
+                TaskSpec(
+                    id="t-vieja", goal_id="", kind="solve", title="Vieja",
+                    instruction="x", status="COMPLETED", priority=0,
+                    owner_mur_id=env.identity.mur_id, assigned_mur_id="",
+                    participants=[], budget_units=1, spent_units=0, deadline="",
+                    created_at=old_ts, updated_at=old_ts, result={},
+                    error_log=[], attempt=1, max_attempts=2, delegation_depth=0,
+                    path=[], evidence={},
+                )
+            )
+            session.add(
+                TaskSpec(
+                    id="t-reciente", goal_id="", kind="solve", title="Reciente",
+                    instruction="x", status="COMPLETED", priority=0,
+                    owner_mur_id=env.identity.mur_id, assigned_mur_id="",
+                    participants=[], budget_units=1, spent_units=0, deadline="",
+                    created_at=new_ts, updated_at=new_ts, result={},
+                    error_log=[], attempt=1, max_attempts=2, delegation_depth=0,
+                    path=[], evidence={},
+                )
+            )
+        removed = env.engine.prune_terminal_tasks(retention_days=7.0, max_terminal=5000)
+        assert removed == 1
+        assert env.engine.get_task("t-reciente")["status"] == "COMPLETED"
+        with pytest.raises(NotFound):
+            env.engine.get_task("t-vieja")
+
+    def test_prune_never_touches_active_tasks(self, env):
+        task = env.engine.submit_task(title="Activa", instruction="x")
+        removed = env.engine.prune_terminal_tasks(retention_days=0.0, max_terminal=0)
+        assert removed == 0
+        assert env.engine.get_task(task["id"])["status"] in ("CREATED", "PENDING")
+
+    def test_message_store_prune(self, env):
+        from datetime import timedelta
+
+        from mur_transport import build_envelope, MessageType
+
+        old_ts = iso(utcnow() - timedelta(days=40))
+        with env.uow.session() as session:
+            from mur_transport.models import MessageRecord
+
+            session.add(
+                MessageRecord(
+                    id="m-viejo", conv_id="", peer_mur_id="mur_x", direction="in",
+                    msg_type="MESSAGE", text="hola", payload={}, ts=old_ts, delivered=True,
+                )
+            )
+        removed = env.messages.prune(keep=0, max_age_days=30.0)
+        assert removed == 1
+        assert env.messages.list() == []
 
 
 class TestGoalService:

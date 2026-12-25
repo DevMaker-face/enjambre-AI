@@ -55,6 +55,29 @@ class MessageStore:
                 for row in rows
             ]
 
+    def prune(self, keep: int = 5000, max_age_days: float = 30.0) -> int:
+        """Poda el historial: conserva las ``keep`` mensajes más recientes
+        y elimina los más antiguos que ``max_age_days``."""
+        from datetime import timedelta
+
+        from mur_kernel.clock import parse_iso, utcnow
+
+        cutoff = utcnow() - timedelta(days=max_age_days)
+        removed = 0
+        with self._uow.session() as session:
+            rows = session.query(MessageRecord).order_by(MessageRecord.ts.desc()).all()
+            for index, row in enumerate(rows):
+                if index < keep:
+                    continue
+                try:
+                    ts = parse_iso(row.ts)
+                except ValueError:
+                    ts = cutoff
+                if ts < cutoff:
+                    session.delete(row)
+                    removed += 1
+        return removed
+
     def conversations(self) -> list[dict[str, Any]]:
         with self._uow.session() as session:
             rows = session.query(MessageRecord).all()

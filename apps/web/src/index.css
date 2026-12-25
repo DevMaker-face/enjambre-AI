@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  @apply bg-mur-exterior font-sans text-slate-200 antialiased;
+  /* Evita el "rebote" elástico en iOS y el scroll horizontal accidental. */
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Área segura de iPhone (indicador de inicio) en la barra inferior. */
+.zona-segura-inferior {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Desplazamiento suave dentro de listas largas. */
+.scroll-suave {
+  scroll-behavior: smooth;
+}

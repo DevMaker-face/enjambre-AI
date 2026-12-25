@@ -16,8 +16,9 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from mur_kernel.errors import (
     BudgetExceeded,
@@ -111,6 +112,30 @@ def create_app(container: NodeContainer | None = None) -> FastAPI:
             content={"error": type(exc).__name__, "detail": str(exc)},
         )
 
+    # Fallback SPA: las rutas de la PWA que no son API ni WebSocket
+    # devuelven index.html (enrutado del lado del cliente).
+    import os as _os
+
+    _web_dist = Path(
+        _os.environ.get("MUR_WEB_DIST", "") or (REPO_ROOT / "apps" / "web" / "dist")
+    )
+    _index_file = _web_dist / "index.html"
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request, exc: StarletteHTTPException):
+        if (
+            exc.status_code == 404
+            and request.method == "GET"
+            and _index_file.exists()
+            and not request.url.path.startswith(("/api", "/ws"))
+        ):
+            return FileResponse(str(_index_file))
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=getattr(exc, "headers", None),
+        )
+
     # --- routers con token (algunas rutas son públicas por path) -----------
     from mur_node.api import build_routers
 
@@ -128,12 +153,7 @@ def create_app(container: NodeContainer | None = None) -> FastAPI:
             log.exception("error en el WebSocket de nodo")
 
     # --- PWA compilada (opcional, demo de un solo contenedor) ---------------
-    web_dist = Path(
-        container.config.__dict__.get("web_dist")
-        or __import__("os").environ.get("MUR_WEB_DIST", "")
-        or (REPO_ROOT / "apps" / "web" / "dist")
-    )
-    if web_dist.exists():
-        app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="web")
+    if _web_dist.exists():
+        app.mount("/", StaticFiles(directory=str(_web_dist), html=True), name="web")
 
     return app

@@ -162,6 +162,7 @@ class NodeContainer:
         self._mdns_fingerprints: dict[str, str] = {}
         self.mdns_announcer: MdnsAnnouncer | None = None
         self.mdns_browser: MdnsBrowser | None = None
+        self._maintenance_task: asyncio.Task | None = None
 
     # ---------------------------------------------------------- ciclo vida
     async def start(self) -> None:
@@ -169,6 +170,7 @@ class NodeContainer:
         await self.task_engine.start()
         self.coop.bind_loop(asyncio.get_running_loop())
         self._start_mdns()
+        self._maintenance_task = asyncio.create_task(self._maintenance_loop())
         self.obs.event(
             "node.started",
             mur_id=self.identity.mur_id,
@@ -185,6 +187,12 @@ class NodeContainer:
 
     async def stop(self) -> None:
         self.obs.event("node.stopping")
+        if getattr(self, "_maintenance_task", None) is not None:
+            self._maintenance_task.cancel()
+            try:
+                await self._maintenance_task
+            except asyncio.CancelledError:
+                pass
         if self.mdns_browser is not None:
             self.mdns_browser.stop()
         if self.mdns_announcer is not None:
@@ -193,6 +201,21 @@ class NodeContainer:
         await self.transport.shutdown()
         for adapter in self.provider_registry.build_adapters():
             await adapter.close()
+
+    async def _maintenance_loop(self, interval_seconds: float = 3600.0) -> None:
+        """Mantenimiento periódico: la cola y el historial no crecen
+        indefinidamente (sección 17 de la especificación)."""
+        try:
+            while True:
+                await asyncio.sleep(interval_seconds)
+                try:
+                    self.task_engine.prune_terminal_tasks(retention_days=7.0, max_terminal=5000)
+                    self.memory.purge_expired()
+                    self.messages.prune(keep=5000, max_age_days=30.0)
+                except Exception:  # noqa: BLE001 - el mantenimiento nunca rompe el nodo
+                    log.exception("fallo en el mantenimiento periódico")
+        except asyncio.CancelledError:
+            raise
 
     # ------------------------------------------------------------- varios
     @property
