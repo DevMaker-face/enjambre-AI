@@ -8,3 +8,10 @@ dev-dist/
 test-results/
 playwright-report/
 blob-report/
+android/app/build/
+android/.gradle/
+android/captures/
+android/app/.cxx/
+android/app/debug/
+android/app/release/
+android/app/intermediates/

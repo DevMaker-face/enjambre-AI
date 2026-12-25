@@ -29,8 +29,8 @@ recursos.
 | Cooperación multiagente (negociación, delegación, verificación con evidencia) | ✅ probado |
 | Conocimiento compartido con procedencia y permisos | ✅ probado |
 | Gobernanza y presupuestos | ✅ probado |
-| Interfaz PWA mobile-first | 🚧 en construcción activa |
-| Pruebas: 165 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Interfaz PWA mobile-first + Android (Capacitor) | ✅ probado |
+| Pruebas: 229 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 
@@ -158,3 +158,60 @@ Modelo de amenazas completo y límites conocidos:
 ## Licencia
 
 MIT
+
+## Compilación para Android (APK)
+
+La interfaz de MUR es una **PWA mobile-first** envuelta con **Capacitor** para generar un APK instalable en Android.
+
+### Requisitos
+
+- Node.js 20+
+- Android Studio con SDK de Android y herramientas de línea de comandos
+- Variable de entorno `ANDROID_HOME` configurada
+- Un dispositivo Android conectado o un emulador
+
+### Pasos para compilar el APK
+
+```powershell
+cd apps/web
+
+# 1. Instalar dependencias (una sola vez)
+npm install
+
+# 2. Construir la PWA y sincronizar con Android
+.\scripts\build-android.ps1
+
+# 3. Abrir en Android Studio
+.\scripts\open-android.ps1
+```
+
+En Android Studio:
+1. Ve a **Build > Build Bundle(s) / APK(s) > Build APK(s)**
+2. El APK se genera en: `apps/web/android/app/build/outputs/apk/`
+
+### Configurar la URL del nodo MUR
+
+Antes de compilar, configura la URL del nodo al que se conectará la app:
+
+```powershell
+# En apps/web/.env:
+VITE_API_BASE=http://<IP_DEL_NODO>:8101
+```
+
+Ejemplos:
+- Emulador de Android en este PC: `http://10.0.2.2:8101`
+- Dispositivo físico en LAN: `http://192.168.1.50:8101`
+
+Luego reconstruye y sincroniza:
+```powershell
+npm run build
+npx cap sync
+```
+
+### Probar conectividad
+
+```powershell
+.\scripts\test-android.ps1
+```
+
+## Estructura del repositorio
