@@ -1,28 +1,30 @@
 """Políticas de actuación: valores por defecto seguros y validación.
 
-Jerarquía (sección 16): restricciones de seguridad (límites duros en
-código) > permisos del usuario > políticas del MUR > acuerdos de
-colaboración > preferencias operativas. Una política solo puede APRETAR
-respecto de los límites duros; ningún acuerdo entre MURs puede anularla.
+Jerarquía (sección 16): permisos del usuario > políticas del MUR >
+acuerdos de colaboración > preferencias operativas. Las políticas del MUR
+son configurables por el usuario/operador; no existe un tope rígido de
+cantidad de usuarios, participantes ni profundidad de delegación impuesto
+por el código. Solo se validan tipos y rangos mínimos razonables para
+evitar errores de configuración (p. ej. profundidad negativa).
+
+Nota: los límites de seguridad/DoS (tamaño de mensaje, rate limit,
+presupuesto por tarea/día) se mantienen porque protegen contra abuso, no
+contra la cantidad de usuarios.
 """
 
 from typing import Any
 
 from mur_kernel.errors import GovernanceDenied
 
-# Límites duros de seguridad: ninguna política puede excederlos.
-HARD_LIMITS: dict[str, int] = {
-    "max_collab_participants": 3,  # MVP: máximo tres MURs por colaboración
-    "max_delegation_depth": 2,  # profundidad máxima absoluta de delegación
-}
-
-# Tipos y rangos de cada clave de política.
+# Tipos y rangos de cada clave de política. Sin hard_max: el usuario puede
+# configurar cualquier cantidad de participantes y profundidad de
+# delegación que estime oportuna.
 _POLICY_SCHEMA: dict[str, dict[str, Any]] = {
     "auto_accept_connections": {"type": bool},
     "auto_accept_collabs": {"type": bool},
     "auto_accept_knowledge": {"type": bool},
-    "max_collab_participants": {"type": int, "min": 2, "hard_max": "max_collab_participants"},
-    "max_delegation_depth": {"type": int, "min": 0, "hard_max": "max_delegation_depth"},
+    "max_collab_participants": {"type": int, "min": 1},
+    "max_delegation_depth": {"type": int, "min": 0},
     "task_budget_units": {"type": int, "min": 1, "max": 1_000_000},
     "daily_budget_units": {"type": int, "min": 1, "max": 10_000_000},
     "allow_tool_execution": {"type": bool},
@@ -39,7 +41,7 @@ DEFAULT_POLICY: dict[str, Any] = {
     "auto_accept_connections": False,
     "auto_accept_collabs": False,
     "auto_accept_knowledge": False,
-    "max_collab_participants": HARD_LIMITS["max_collab_participants"],
+    "max_collab_participants": 3,
     "max_delegation_depth": 1,
     "task_budget_units": 50,
     "daily_budget_units": 500,
@@ -55,7 +57,11 @@ DEFAULT_POLICY: dict[str, Any] = {
 
 
 def validate_changes(changes: dict[str, Any]) -> dict[str, Any]:
-    """Valida y acota cambios de política; lanza GovernanceDenied si no son válidos."""
+    """Valida cambios de política; lanza GovernanceDenied si no son válidos.
+
+    No impone topes rígidos a cantidad de usuarios ni profundidad: el
+    operador define esos límites a través de la política.
+    """
     validated: dict[str, Any] = {}
     for key, value in changes.items():
         if key not in _POLICY_SCHEMA:
@@ -75,8 +81,6 @@ def validate_changes(changes: dict[str, Any]) -> dict[str, Any]:
             value = max(value, schema["min"])
         if "max" in schema:
             value = min(value, schema["max"])
-        if "hard_max" in schema:
-            value = min(value, HARD_LIMITS[schema["hard_max"]])
         validated[key] = value
     return validated
 

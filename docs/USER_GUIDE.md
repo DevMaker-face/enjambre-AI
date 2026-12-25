@@ -48,8 +48,8 @@ Cada instalación de la app se conecta a **un nodo MUR** (tu instancia).
 - **Tareas**: estado (CREATED→PENDING→ACCEPTED→RUNNING→COMPLETED/
   FAILED/CANCELLED/EXPIRED), intentos, presupuesto gastado, evidencia de
   ejecución.
-- **Colaboraciones**: participantes (máximo 3), tu rol (coordinador/
-  ejecutor), subtareas y progreso; cancelación.
+- **Colaboraciones**: participantes (según política de gobernanza), tu rol
+  (coordinador/ejecutor), subtareas y progreso; cancelación.
 - Los resultados delegados llegan con **evidencia verificada**; lo que no
   la supera se rechaza y se registra en Seguridad.
 
@@ -65,8 +65,9 @@ Cada instalación de la app se conecta a **un nodo MUR** (tu instancia).
   presupuestos. El simulador `sim-local` viene por defecto para demo/pruebas.
 - **Gobernanza**: ajusta políticas (auto-aceptación de conexiones y
   tareas, presupuestos por tarea/diario, herramientas permitidas,
-  mDNS). Los límites duros (máx. 3 participantes, profundidad ≤2, no
-  ejecución remota) no son modificables.
+  mDNS, máximo de participantes y profundidad de delegación). Las
+  restricciones de seguridad (no ejecución remota, privacidad) son
+  inmodificables.
 - **Seguridad**: incidentes (suplantación, replay, rate limit, evidencia
   rechazada…), **exportar identidad** (archivo cifrado con passphrase —
   guárdalo fuera del nodo) e importar identidad (requiere reinicio del

@@ -65,7 +65,7 @@ S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
 | Fuga de secretos | claves API solo en env/secrets.json (0600); enmascaradas en UI; jamás en logs, DB, exportaciones ni mensajes; pruebas lo verifican |
 | Memoria privada compartida | PRIVACY por defecto; `shareable()` excluye PRIVATE; regla dura en gobernanza |
 | Resultados delegados fabricados | evidencia con hashes prompt/response recalculables por el verificador; entrega inconsistente → rechazo + incidente |
-| Ciclos de delegación | `path` + tope de profundidad (configurable, duro ≤2) + tope de participantes (duro 3) |
+| Ciclos de delegación | `path` + tope de profundidad (configurable según política de gobernanza) + tope de participantes (configurable según política de gobernanza) |
 | Acceso no autorizado a la API local | token Bearer por instancia (tiempo constante), generado en el primer arranque |
 | Logs con secretos | logging JSON con enmascarado; prueba automática de no-filtración |
 
@@ -118,10 +118,12 @@ WebSocket **no** es una solución automática de conectividad P2P universal:
 5. Preferencias operativas:                    siempre por debajo
 ```
 
-`GovernanceService.check` evalúa en ese orden. Los límites duros
-(participantes ≤3, profundidad ≤2, no-ejecución-remota, privacidad,
-bloqueos) están en código y las pruebas verifican que ni las políticas
-ni los acuerdos pueden excederlos.
+`GovernanceService.check` evalúa en ese orden. Las restricciones de
+seguridad (no-ejecución-remota, privacidad, bloqueos, tamaño de mensaje,
+rate limit) están en código y las pruebas verifican que ni las políticas
+ni los acuerdos pueden excederlos. La cantidad de participantes y la
+profundidad de delegación son configurables por el operador a través de
+la política de gobernanza.
 
 ## 7. Verificación
 

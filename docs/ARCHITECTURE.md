@@ -106,7 +106,7 @@ send(to, type, payload)
 ```
 A (coordinador): tarea con assigned_mur_id=B y goal_id
   → evento task.pending_delegation → request_collaboration
-  → gobernanza (presupuesto, profundidad, participantes ≤3, ciclos, bloqueos)
+  → gobernanza (presupuesto, profundidad, participantes, ciclos, bloqueos)
   → capacidad de B verificada contra su anuncio
   → COLLAB_REQUEST {task, budget, deadline, depth, path, participants}
 B (ejecutor): _evaluate_request

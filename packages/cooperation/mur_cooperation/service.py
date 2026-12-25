@@ -12,9 +12,10 @@ Flujo (sección 14):
 5. Devuelve ``TASK_DELIVERY`` con resultado y evidencia de ejecución real.
 6. El coordinador verifica (evaluador) e integra; registra todo.
 
-Restricciones del MVP: máximo tres MURs por colaboración, profundidad de
-delegación configurable (tope duro 2), presupuesto y tiempo por tarea,
-cancelación y prevención de ciclos.
+Restricciones del MVP: profundidad de delegación configurable, presupuesto
+y tiempo por tarea, cancelación y prevención de ciclos. No existe un tope
+rígido de cantidad de participantes ni de profundidad de delegación: el
+operador los establece a través de la política de gobernanza.
 """
 
 from __future__ import annotations
@@ -61,8 +62,7 @@ from mur_transport.transport import DeliveryFailed, MurTransport
 
 log = logging.getLogger("mur.cooperation")
 
-MAX_PARTICIPANTS_HARD = 3
-MAX_DEPTH_HARD = 2
+
 
 
 class CooperationService:
@@ -196,28 +196,23 @@ class CooperationService:
         if relationship and relationship.state == STATE_BLOCKED:
             raise PeerBlocked(f"{peer_mur_id} está bloqueado")
 
-        # Ciclos y profundidad (tope duro + política).
+        # Ciclos y profundidad (según política del MUR).
         path = list(payload.get("path", []))
         if self._local.mur_id in path:
             return "reject", "ciclo de delegación detectado"
         depth = int(payload.get("depth", 0)) + 1
-        max_depth = min(
-            int(policy.get("max_delegation_depth", 1)), MAX_DEPTH_HARD
-        )
+        max_depth = int(policy.get("max_delegation_depth", 1))
         if depth > max_depth:
             return "reject", f"profundidad {depth} supera el máximo {max_depth}"
 
-        # Participantes: máximo tres MURs (tope duro + política).
+        # Participantes (según política del MUR).
         participants = list(payload.get("participants", [])) or [
             payload.get("origin_mur_id", ""),
             peer_mur_id,
         ]
         if self._local.mur_id not in participants:
             participants = participants + [self._local.mur_id]
-        max_participants = min(
-            int(policy.get("max_collab_participants", MAX_PARTICIPANTS_HARD)),
-            MAX_PARTICIPANTS_HARD,
-        )
+        max_participants = int(policy.get("max_collab_participants", 3))
         if len(set(participants)) > max_participants:
             return "reject", "la colaboración superaría el máximo de participantes"
 

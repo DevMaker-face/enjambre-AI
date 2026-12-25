@@ -15,7 +15,6 @@ from mur_kernel.errors import (
 from mur_kernel.events import EventBus
 from mur_identity import IdentityStore
 from mur_governance import GovernanceService
-from mur_governance.policies import HARD_LIMITS
 from mur_memory import MemoryRepository
 from mur_memory.models import (
     CATEGORY_EPISODIC,
@@ -115,11 +114,13 @@ class TestGovernance:
         with pytest.raises(GovernanceDenied):
             env.gov.update(clave_inventada=1)
 
-    def test_policy_cannot_exceed_hard_limits(self, env):
+    def test_policy_can_set_arbitrary_participants_and_depth(self, env):
+        """Sin límites duros: el operador puede configurar cualquier cantidad
+        de participantes y profundidad de delegación."""
         env.gov.update(max_delegation_depth=99, max_collab_participants=99)
         policy = env.gov.policy()
-        assert policy.get("max_delegation_depth") == HARD_LIMITS["max_delegation_depth"]
-        assert policy.get("max_collab_participants") == HARD_LIMITS["max_collab_participants"]
+        assert policy.get("max_delegation_depth") == 99
+        assert policy.get("max_collab_participants") == 99
 
     def test_accept_task_requires_user_by_default(self, env):
         decision = env.gov.check("accept_task", {})

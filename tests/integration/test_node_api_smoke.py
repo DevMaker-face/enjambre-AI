@@ -173,12 +173,13 @@ class TestGovernanceAndMemory:
         policy = response.json()["policy"]
         assert policy["auto_accept_connections"] is True
         assert policy["daily_budget_units"] == 800
-        # límite duro: no puede exceder el tope de participantes
+        # sin límites duros: el operador puede configurar cualquier cantidad
+        # de participantes
         response = client.put(
             "/api/governance/policy",
             json={"changes": {"max_collab_participants": 99}},
         )
-        assert response.json()["policy"]["max_collab_participants"] == 3
+        assert response.json()["policy"]["max_collab_participants"] == 99
 
     def test_governance_check_endpoint(self, node):
         client, _container = node
