@@ -70,9 +70,8 @@ suite("humo PWA MUR", () => {
 
     // Navegación por la barra inferior.
     await page.getByRole("link", { name: "Red" }).click();
-    await expect(
-      page.getByRole("heading", { name: /descubrimiento/i })
-    ).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Descubrimiento" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Red" })).toBeVisible();
 
     await page.getByRole("link", { name: "Mensajes" }).click();
     await expect(

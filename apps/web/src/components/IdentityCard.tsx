@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Identidad } from "../api/types";
 import { idCorto } from "../lib/format";
-import { Boton, BotonCopiar, BotonCopiar as _noop, Campo, EntradaTexto, AreaTexto, Tarjeta } from "./ui";
+import { AreaTexto, Boton, BotonCopiar, Campo, EntradaTexto, Tarjeta } from "./ui";
 
 interface IdentityCardProps {
   identidad: Identidad;
