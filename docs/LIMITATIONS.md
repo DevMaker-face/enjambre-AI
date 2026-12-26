@@ -8,13 +8,15 @@ aceptación, pero sí acota el alcance de la demo.
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
-| Sin perfecta seguridad hacia delante (PFS): X25519 estático-estático | Si se comprometen las claves de largo plazo, sesiones pasadas son descifrables | Claves efímeras por sesión (patrón Noise_XX) o Double Ratchet; el formato de frame lo permite sin romper mensajes |
+| Seguridad hacia delante (PFS) | **Mitigado parcialmente (MUR-HS-V2).** Las claves de sesión se derivan de secretos X25519 efímeros por handshake, destruidos tras establecer la sesión. El compromiso de la clave de identidad de largo plazo no descifra sesiones pasadas. No hay Double Ratchet ni rotación automática periódica de claves dentro de una sesión larga. | Rotación periódica de claves efímeras dentro de sesión larga (Double Ratchet) |
 | Confianza de primer uso (TOFU) sin CA ni web-of-trust | Un atacante con control del canal de invitación podría presentarse (mitigado por fingerprint verificable fuera de banda) | Directorio firmado, web-of-trust o verificación out-of-band de fingerprints |
 | Secretos en disco con 0600 (sin cifrado en reposo con master-key) | Un atacante con acceso al usuario del sistema lee `secrets.json`/`keys.json` | Cifrado en reposo con passphrase/master-key; integración con keyring del SO |
 | TLS opcional (demo en red local/bridge) | Metadatos (quién habla con quién, cuándo) visibles en la red local | wss:// con certificados en despliegues remotos; el contenido ya es AEAD E2E |
 | API local con token único (sin usuarios ni roles) | Un token compartido da acceso total a esa instancia | Multi-usuario con roles y tokens por dispositivo |
-| mDNS depende de multicast LAN | No funciona en Docker bridge ni LANs con multicast bloqueado (por eso la demo usa invitaciones). En Windows funciona lanzando zeroconf en su propio hilo/loop (sin bloquear el loop asyncio del nodo) | mDNS sobre WAN es fuera de alcance; descubrimiento vía directorio opcional |
-| Anuncios mDNS sin firma | Un par en la LAN puede anunciar una identidad nueva; no puede suplantar una ya registrada con otra clave (cross-check de huella/clave) | Firmar el anuncio o usar presentaciones firmadas como mecanismo por defecto |
+| mDNS depende de multicast LAN | No funciona en Docker bridge ni LANs con multicast bloqueado (por eso la demo usa invitaciones). Los anuncios van firmados (Ed25519, ts, nonce, anti-replay) pero siguen siendo TOFU para identidades nuevas | mDNS sobre WAN es fuera de alcance; descubrimiento vía directorio opcional |
+| Conectividad fuera de LAN (STUN/TURN/relay) | **No implementada en esta fase.** Los nodos solo se comunican en LAN/loopback o mediante invitaciones firmadas. Requeriría servidor de señalización, STUN y relay TURN, y pruebas entre redes independientes. | Integrar servicio de señalización + NAT traversal; documentar como trabajo futuro |
+| Despliegue Docker validado | **No validado en esta fase.** Docker Desktop no está instalado en la máquina de desarrollo; `docker-compose.yml` se revisó por estructura pero no se ejecutó `docker compose up`. | Instalar Docker Desktop y validar `docker compose up --build` con los tres nodos |
+| APK Android recompilado | **No recompilado en esta fase.** El APK debug de una sesión previa existe (`apps/web/android/app/build/outputs/apk/debug/app-debug.apk`) pero no se reconstruyó desde el código actual ni se validó la comunicación app↔nodo. | Recompilar con Capacitor/Android Studio y validar autenticación, persistencia y reconexión |
 
 ## 2. Conectividad y descentralización
 

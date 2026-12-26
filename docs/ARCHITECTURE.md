@@ -89,6 +89,15 @@ B: CONNECTION_ACCEPT → CONNECTED (ambos grafos)
 El descubrimiento (mDNS/invitación/presentación) nunca implica conexión
 automática: la aceptación exige política explícita o decisión del usuario.
 
+**mDNS firmado:** el anuncio TXT incluye `mur_id`, huella (`fp`), clave
+pública Ed25519 (`ik`), nombre, timestamp (`ts`), nonce y firma Ed25519
+(`sig`). El descubridor verifica la firma, la antigüedad del anuncio
+(<=300s), el anti-replay de nonce y que la huella corresponde a la clave
+antes de registrar al par como `DISCOVERED`. Un anuncio alterado,
+retransmitido o con huella inconsistente se descarta con incidente de
+seguridad. Zeroconf corre en su propio hilo (`use_asyncio=False`) para no
+bloquear el loop asyncio del nodo.
+
 ### 3.3 Entrega de mensaje
 
 ```
@@ -171,12 +180,12 @@ lógica de seguridad crítica vive exclusivamente en el backend.
 
 ## 6. Infraestructura auxiliar
 
-- **mDNS** (LAN): anuncios mínimos (`mur_id`, huella, endpoint
-  `/ws/node`, versión y clave pública Ed25519 en `ik`). El descubridor
-  verifica que la huella corresponde a la clave antes de registrar al par
-  como `DISCOVERED` (nunca conecta automáticamente). Best-effort: zeroconf
-  corre en su propio hilo/loop, de modo que el nodo no se bloquea y
-  funciona sin mDNS.
+- **mDNS** (LAN): anuncios firmados con Ed25519 (`mur_id`, huella,
+  clave pública `ik`, nombre, timestamp, nonce y firma). Zeroconf corre
+  en su propio hilo/loop (`use_asyncio=False`); el nodo funciona sin mDNS.
+  El descubridor verifica firma, antigüedad, anti-replay y correspondencia
+  huella/clave antes de registrar al par como `DISCOVERED` (nunca conecta
+  automáticamente).
 - **Señalización** (`infrastructure/signaling`): OPCIONAL y
   experimental; reenvía frames sin interpretarlos ni almacenarlos. Fuera
   del alcance del MVP (ver docs/SECURITY.md § Conectividad remota).
@@ -186,5 +195,5 @@ lógica de seguridad crítica vive exclusivamente en el backend.
 Las decisiones de arquitectura importantes están en `docs/adr/`:
 
 - ADR-001: estructura del monorepositorio y paquete kernel.
-- ADR-002: diseño de seguridad y transporte (MUR-HS-V1).
+- ADR-002: diseño de seguridad y transporte (MUR-HS-V1 y MUR-HS-V2 con PFS).
 - ADR-003: modelos simulados vs reales y estrategia de pruebas.

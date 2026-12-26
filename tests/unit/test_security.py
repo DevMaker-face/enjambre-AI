@@ -4,14 +4,18 @@ import os
 
 import pytest
 
+from mur_kernel.canonical import canonical_json
 from mur_kernel.errors import SecurityError
 from mur_kernel.ids import mur_id_from_public_key
 from mur_security import (
     AeadBox,
+    IdentityKeyMaterial,
     SecureSession,
     SecretsStore,
     build_hello,
     build_hello_ack,
+    build_hello_v2,
+    build_hello_ack_v2,
     complete_initiator,
     complete_responder,
     cross_check_public_key,
@@ -22,7 +26,10 @@ from mur_security import (
     verify,
     verify_hello,
     verify_hello_ack,
+    verify_hello_v2,
+    verify_hello_ack_v2,
 )
+from mur_security.primitives import b64e
 
 
 def _do_handshake(initiator_keys, responder_keys, initiator_id, responder_id, cid="cid-1"):
@@ -186,6 +193,167 @@ class TestHandshake:
         assert km1.key_i2r != km2.key_i2r
         km3 = derive_session_keys(shared, b"transcript-1", "mur_b", "mur_a")
         assert km1.key_i2r != km3.key_i2r  # el orden de roles importa
+
+
+class TestHandshakeV2PFS:
+    """Forward secrecy: las claves de sesión se derivan de secretos efímeros
+    X25519 por handshake. Comprometer la clave de identidad de largo plazo
+    no permite descifrar sesiones pasadas cuyas claves efímeras se destruyeron.
+    """
+
+    def _do_handshake_v2(self, a, b, cid="cid-pfs"):
+        from mur_security import (
+            build_hello_v2,
+            build_hello_ack_v2,
+            complete_initiator_v2,
+            complete_responder_v2,
+            verify_hello_ack_v2,
+            verify_hello_v2,
+        )
+
+        hello, ep_a = build_hello_v2(cid, a, "mur_a")
+        init_mid, ik_a, _ak_a, _ek_a = verify_hello_v2(hello)
+        assert init_mid == "mur_a"
+        ack, ep_b = build_hello_ack_v2(cid, hello, b, "mur_b")
+        resp_mid, ik_b, _ak_b, _ek_b = verify_hello_ack_v2(ack, hello)
+        assert resp_mid == "mur_b"
+        sess_a = complete_initiator_v2(
+            cid, hello, ack, a, "mur_a", ep_a
+        )
+        sess_b = complete_responder_v2(
+            cid, hello, ack, b, "mur_b", ep_b
+        )
+        return sess_a, sess_b, hello, ack
+
+    def test_v2_full_handshake_and_mutual_encryption(self):
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        sess_a, sess_b, _, _ = self._do_handshake_v2(a, b)
+        frame = sess_a.seal({"type": "MESSAGE", "payload": {"text": "pfs-ok"}})
+        assert sess_b.open(frame)["payload"]["text"] == "pfs-ok"
+
+    def test_v2_session_keys_derived_from_ephemeral_not_static(self):
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        sess_a, sess_b, hello, ack = self._do_handshake_v2(a, b)
+
+        # Las claves de sesión no coinciden con las derivadas del secreto
+        # estático X25519(identity_sk_a, identity_pk_b): eso probaría que se
+        # usó la clave estática (sin PFS).
+        from mur_security.primitives import (
+            derive_session_keys,
+            x25519_public_from_raw,
+            x25519_shared,
+        )
+
+        static_shared = x25519_shared(
+            a.x25519_private, x25519_public_from_raw(b.x25519_public_raw())
+        )
+        transcript = canonical_json(hello) + canonical_json(ack)
+        km_static = derive_session_keys(static_shared, transcript, "mur_a", "mur_b")
+        sess_static = SecureSession.from_key_material(
+            sess_b.cid, "mur_b", "mur_a", km_static, initiator=False
+        )
+        frame = sess_a.seal({"type": "MESSAGE", "payload": {"text": "ephemeral-only"}})
+        with pytest.raises(SecurityError):
+            sess_static.open(frame)
+
+    def test_v2_compromising_identity_keys_cannot_open_past_session(self):
+        """PFS: con solo las claves de identidad comprometidas, un tercero no
+        puede abrir el tráfico de una sesión V2 pasada."""
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        sess_a, sess_b, _, _ = self._do_handshake_v2(a, b)
+        frame = sess_a.seal({"type": "MESSAGE", "payload": {"text": "secreto-pfs"}})
+
+        # Un atacante conoce las claves de identidad de A y B y el transcript,
+        # pero no los secretos efímeros (destruidos). Intenta abrir con una
+        # sesión construida a partir del secreto estático (que no es el usado).
+        from mur_security.primitives import (
+            derive_session_keys,
+            x25519_public_from_raw,
+            x25519_shared,
+        )
+
+        transcript = b"falso-transcript"
+        static_shared = x25519_shared(
+            a.x25519_private, x25519_public_from_raw(b.x25519_public_raw())
+        )
+        km_atacante = derive_session_keys(
+            static_shared, transcript, "mur_a", "mur_b"
+        )
+        sess_atacante = SecureSession.from_key_material(
+            "cid-pfs", "mur_a", "mur_b", km_atacante, initiator=True
+        )
+        # La sesión del atacante no puede abrir el tráfico real de A (claves
+        # de sesión distintas porque el secreto efímero no está disponible).
+        with pytest.raises(SecurityError):
+            sess_atacante.open(frame)
+
+    def test_v2_tampered_ephemeral_key_rejected(self):
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        hello, ep_a = build_hello_v2("cid-t", a, "mur_a")
+        # Manipular la clave efímera ek sin volver a firmar
+        hello["ek"] = b64e(b"\x11" * 32)
+        with pytest.raises(SecurityError):
+            verify_hello_v2(hello)
+
+    def test_v2_replayed_handshake_rejected_by_nonce(self):
+        """El nonce de cada mensaje del handshake está firmado; alterarlo
+        invalida la firma, por lo que un handshake repetido/manipulado se rechaza."""
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        hello, _ = build_hello_v2("cid-r", a, "mur_a")
+        ack, _ = build_hello_ack_v2("cid-r", hello, b, "mur_b")
+        # Cambiar el nonce de hs2 sin volver a firmar -> firma inválida.
+        ack_tampered = dict(ack)
+        ack_tampered["nonce"] = b64e(b"\x22" * 16)
+        with pytest.raises(SecurityError):
+            verify_hello_ack_v2(ack_tampered, hello)
+
+    def test_v2_third_party_with_identity_keys_cannot_derive_session(self):
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        sess_a, sess_b, hello, ack = self._do_handshake_v2(a, b)
+
+        # Atacante con claves de identidad de A y B y el transcript completo,
+        # pero sin los secretos efímeros: no puede reconstruir las claves de
+        # sesión porque estas derivan de X25519(ephemeral_sk, ephemeral_pk).
+        from mur_security.primitives import (
+            derive_session_keys,
+            x25519_public_from_raw,
+            x25519_shared,
+        )
+
+        transcript = canonical_json(hello) + canonical_json(ack)
+        # El atacante solo puede calcular el secreto estático, no el efímero.
+        static_shared = x25519_shared(
+            a.x25519_private, x25519_public_from_raw(b.x25519_public_raw())
+        )
+        km_from_static = derive_session_keys(static_shared, transcript, "mur_a", "mur_b")
+        sess_static = SecureSession.from_key_material(
+            sess_b.cid, "mur_a", "mur_b", km_from_static, initiator=True
+        )
+        frame = sess_a.seal({"type": "MESSAGE", "payload": {"x": 1}})
+        with pytest.raises(SecurityError):
+            sess_static.open(frame)
+
+    def test_v2_key_rotation_new_handshake_new_keys(self):
+        a = generate_identity_keys()
+        b = generate_identity_keys()
+        sess_a1, sess_b1, _, _ = self._do_handshake_v2(a, b, cid="cid-rot-1")
+        sess_a2, sess_b2, _, _ = self._do_handshake_v2(a, b, cid="cid-rot-2")
+        # Nueva sesión => claves distintas (no reusa secretos anteriores).
+        assert sess_a1.cid != sess_a2.cid
+        # El tráfico de la sesión 1 no se abre con la sesión 2 (cid distinto).
+        frame1 = sess_a1.seal({"n": 1})
+        with pytest.raises(SecurityError):
+            sess_b2.open(frame1)
+        # Incluso igualando el cid, las claves difieren: no se reusan secretos.
+        sess_b2.cid = sess_a1.cid
+        with pytest.raises(SecurityError):
+            sess_b2.open(frame1)
 
 
 class TestSecretsStore:

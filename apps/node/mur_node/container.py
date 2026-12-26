@@ -313,6 +313,7 @@ class NodeContainer:
                 name=self.identity.profile.name,
                 port=self.config.port,
                 public_key_raw=self.identity.keys.ed25519_public_raw(),
+                private_key_raw=self.identity.keys.ed25519_private_raw(),
                 enabled=True,
             )
             self.mdns_announcer.start()
@@ -344,6 +345,29 @@ class NodeContainer:
                 )
                 return
         self._mdns_fingerprints[peer.mur_id] = peer.fingerprint
+        # Si el par ya fue registrado con una huella/clave distinta, el nuevo
+        # anuncio es incompatible (posible suplantación): se rechaza con
+        # incidente de seguridad y no se actualiza el registro.
+        existing = self.social.get(peer.mur_id)
+        if existing is not None and existing.peer_ed25519_pub:
+            try:
+                existing_fp = fingerprint(
+                    b64d(existing.peer_ed25519_pub).hex(), 16
+                )
+            except Exception:  # noqa: BLE001
+                existing_fp = None
+            if existing_fp is not None and existing_fp != peer.fingerprint:
+                self.obs.incident(
+                    "security",
+                    "warning",
+                    {
+                        "stage": "mdns_identity_incompatible",
+                        "peer": peer.mur_id,
+                        "registered_fp": existing_fp,
+                        "announced_fp": peer.fingerprint,
+                    },
+                )
+                return
         profile = {
             "mur_id": peer.mur_id,
             "name": peer.name,

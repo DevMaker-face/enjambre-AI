@@ -7,8 +7,10 @@ Diseño (ADR-002, ver docs/adr/002-seguridad.md):
 - HKDF-SHA256: derivación de claves ligadas al transcript del handshake.
 - AES-256-GCM: AEAD con nonce determinista ``prefijo_sesion || secuencia``.
 
-El MVP usa X25519 estático-estático autenticado con firmas Ed25519: no
-ofrece perfecta seguridad hacia delante (PFS); queda documentado en
+El nodo usa por defecto **MUR-HS-V2**: acuerdo X25519 efímero por sesión
+con firmas Ed25519, que ofrece perfect forward secrecy (PFS). MUR-HS-V1
+(estático-estático, sin PFS) se conserva para compatibilidad controlada
+pero no se negocia silenciosamente. PFS queda documentado en
 docs/SECURITY.md junto al modelo de amenazas.
 """
 
@@ -31,13 +33,22 @@ from mur_security.primitives import (
 from mur_security.session import SecureSession
 from mur_security.handshake import (
     HS_VERSION,
+    HS_VERSION_V1,
+    HS_VERSION_V2,
     build_hello,
     build_hello_ack,
+    build_hello_v2,
+    build_hello_ack_v2,
     complete_initiator,
+    complete_initiator_v2,
     complete_responder,
+    complete_responder_v2,
     cross_check_public_key,
+    generate_ephemeral_keys,
     verify_hello,
     verify_hello_ack,
+    verify_hello_v2,
+    verify_hello_ack_v2,
 )
 from mur_security.secrets_store import SecretsStore, mask_secret
 
@@ -58,13 +69,22 @@ __all__ = [
     "b64d",
     "SecureSession",
     "HS_VERSION",
+    "HS_VERSION_V1",
+    "HS_VERSION_V2",
     "build_hello",
     "build_hello_ack",
+    "build_hello_v2",
+    "build_hello_ack_v2",
+    "complete_initiator",
+    "complete_initiator_v2",
+    "complete_responder",
+    "complete_responder_v2",
+    "cross_check_public_key",
+    "generate_ephemeral_keys",
     "verify_hello",
     "verify_hello_ack",
-    "complete_initiator",
-    "complete_responder",
-    "cross_check_public_key",
+    "verify_hello_v2",
+    "verify_hello_ack_v2",
     "SecretsStore",
     "mask_secret",
 ]

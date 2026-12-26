@@ -30,7 +30,11 @@ def test_mdns_announce_and_browse_roundtrip():
     if not browser.start():
         pytest.skip("mDNS no disponible en este entorno (sin multicast)")
     announcer = MdnsAnnouncer(
-        mur_id=mur_id, name="MdnsTest", port=9877, public_key_raw=raw
+        mur_id=mur_id,
+        name="MdnsTest",
+        port=9877,
+        public_key_raw=raw,
+        private_key_raw=keys.ed25519_private_raw(),
     )
     if not announcer.start():
         browser.stop()
@@ -47,6 +51,7 @@ def test_mdns_announce_and_browse_roundtrip():
         assert peer.endpoint.endswith("/ws/node")
         assert peer.fingerprint == fingerprint(raw.hex(), 16)
         assert peer.public_key != ""
+        assert peer.signed is True
     finally:
         announcer.stop()
         browser.stop()

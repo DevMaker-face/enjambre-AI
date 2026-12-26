@@ -20,8 +20,9 @@ recursos.
 | Área | Estado |
 |------|--------|
 | Identidad criptográfica persistente (Ed25519 + X25519) | ✅ probado |
-| Handshake de autenticación mutua + cifrado AEAD extremo a extremo | ✅ probado |
-| Descubrimiento (mDNS LAN, invitaciones firmadas, presentaciones) | ✅ probado |
+| Handshake MUR-HS-V2 con forward secrecy (PFS): clave X25519 efímera por sesión, firmada con Ed25519, secreto destruido tras la sesión | ✅ probado |
+| Cifrado AEAD extremo a extremo (sesiones direccionales, secuencia creciente, replay rechazado) | ✅ probado |
+| Descubrimiento mDNS LAN con anuncios firmados Ed25519 (ts + nonce + anti-replay + verificación de huella) | ✅ probado |
 | Red social autónoma (estados, bloqueos, capacidades) | ✅ probado |
 | Protocolo de mensajería versionado (ACK, dedup, expiración, rate limit) | ✅ probado |
 | Motor cognitivo (objetivos, planificación, herramientas, evaluación) | ✅ probado |
@@ -31,7 +32,7 @@ recursos.
 | Gobernanza y presupuestos | ✅ probado |
 | Interfaz PWA mobile-first + Android (Capacitor) | ✅ probado |
 | Reconexión automática tras caída del par y recuperación tras reinicio | ✅ probado |
-| Pruebas: 258 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Pruebas: 265 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 
@@ -130,9 +131,9 @@ mur/
 │   ├── docker/        # Dockerfile del nodo (PWA incluida)
 │   └── signaling/     # servicio de señalización OPCIONAL (experimental)
 ├── tests/
-│   ├── unit/          # 208 pruebas unitarias
-│   ├── integration/   # 27 pruebas (nodo completo, dos nodos reales, mDNS real)
-│   ├── security/      # 21 pruebas (suplantación, secretos, abuso)
+│   ├── unit/          # 215 pruebas unitarias
+│   ├── integration/   # 27 pruebas (nodo completo, dos nodos reales, mDNS real firmado)
+│   ├── security/      # 21 pruebas (suplantación, secretos, abuso, PFS MUR-HS-V2)
 │   └── e2e/           # 2 pruebas (tres procesos nodo independientes MUR-01..03)
 ├── docs/              # arquitectura, seguridad, manuales, ADRs, limitaciones
 ├── scripts/           # run_three (ps1/sh), test_all, export_schemas

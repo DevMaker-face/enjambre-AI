@@ -29,13 +29,13 @@ from mur_kernel.clock import iso, utcnow
 from mur_kernel.errors import ProtocolError, SecurityError
 from mur_kernel.ids import new_uuid
 from mur_security.handshake import (
-    build_hello,
-    build_hello_ack,
-    complete_initiator,
-    complete_responder,
+    build_hello_ack_v2,
+    build_hello_v2,
+    complete_initiator_v2,
+    complete_responder_v2,
     cross_check_public_key,
-    verify_hello,
-    verify_hello_ack,
+    verify_hello_ack_v2,
+    verify_hello_v2,
 )
 from mur_security.primitives import IdentityKeyMaterial
 from mur_security.session import SecureSession
@@ -256,12 +256,16 @@ class MurTransport:
             if not isinstance(message, dict) or message.get("t") != "hs1":
                 await self._safe_close(ws, 1002)
                 return
-            peer_mid, ik, _ak = verify_hello(message)
+            peer_mid, ik, _ak_static, peer_ek = verify_hello_v2(message)
             stored = self._get_peer_public_key(peer_mid) if self._get_peer_public_key else None
             cross_check_public_key(peer_mid, ik, stored)
-            ack = build_hello_ack(message["cid"], message, self._keys, self._mur_id)
+            ack, responder_ephemeral = build_hello_ack_v2(
+                message["cid"], message, self._keys, self._mur_id
+            )
             await ws.send_text(json.dumps(ack))
-            session = complete_responder(message["cid"], message, ack, self._keys, self._mur_id)
+            session = complete_responder_v2(
+                message["cid"], message, ack, self._keys, self._mur_id, responder_ephemeral
+            )
             conn = PeerConnection(
                 peer_mur_id=peer_mid, ws=ws, session=session, direction="in",
                 peer_ed25519_pub=ik,
@@ -313,11 +317,11 @@ class MurTransport:
 
     async def _dial_and_handshake(self, peer_mur_id: str, ws: WebSocketLike) -> PeerConnection:
         cid = new_uuid()
-        hello = build_hello(cid, self._keys, self._mur_id)
+        hello, initiator_ephemeral = build_hello_v2(cid, self._keys, self._mur_id)
         await ws.send_text(json.dumps(hello))
         ack_raw = await asyncio.wait_for(ws.receive_text(), self._cfg.handshake_timeout)
         ack = json.loads(ack_raw)
-        peer_mid, ik, _ak = verify_hello_ack(ack, hello)
+        peer_mid, ik, _ak_static, peer_ek = verify_hello_ack_v2(ack, hello)
         if peer_mid != peer_mur_id:
             raise SecurityError(
                 f"el handshake respondió como {peer_mid}, se esperaba {peer_mur_id}"
@@ -326,7 +330,9 @@ class MurTransport:
             self._get_peer_public_key(peer_mid) if self._get_peer_public_key else None
         )
         cross_check_public_key(peer_mid, ik, stored)
-        session = complete_initiator(cid, hello, ack, self._keys, self._mur_id)
+        session = complete_initiator_v2(
+            cid, hello, ack, self._keys, self._mur_id, initiator_ephemeral
+        )
         conn = PeerConnection(
             peer_mur_id=peer_mur_id, ws=ws, session=session, direction="out",
             peer_ed25519_pub=ik,

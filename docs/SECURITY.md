@@ -28,23 +28,25 @@ Todo se delega en la librería `cryptography` (versiones fijadas por
 - **scrypt + AES-256-GCM**: archivo de identidad exportada (MURKEY1),
   con AAD que vincula los parámetros del encabezado.
 
-## 3. Handshake MUR-HS-V1 (resumen)
+## 3. Handshake MUR-HS-V1 y MUR-HS-V2 (resumen)
 
+**MUR-HS-V1** (estático-estático, sin PFS, conservado para compatibilidad controlada):
 ```
-C → S: hs1 {cid, mid, ik, ak, ts, sig_C}     sig_C = Ed25519(sign, canonical(payload))
-S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
+C → S: hs1 {cid, mid, ik, ak, ts, sig}     sig = Ed25519(sign, canonical(payload))
+S → C: hs2 {cid, mid, ik, ak, ts, hs1, sig}
 ```
 
-- La firma de `hs2` cubre el hash de `hs1` (binding de transcript): un
-  tercero no puede inyectar ni reemplazar el hello.
-- Ambas partes verifican firmas y **contrastan las claves presentadas
-  contra el registro social** (`cross_check_public_key`): si existen y no
-  coinciden → incidente crítico y corte.
-- Claves de sesión: `HKDF(X25519(own_x_sk, peer_x_pk), salt=SHA256(transcript),
-  info=roles)` → `key_i2r`, `key_r2i`, prefijos de nonce.
-- Tras el handshake, todo frame es `{"t":"enc","c":cid,"s":seq,"d":...}`
-  con secuencia **estrictamente creciente** por dirección: replay y
-  reordenación se rechazan (`SecureSession.open`).
+**MUR-HS-V2** (por defecto, con perfect forward secrecy):
+```
+C → S: hs1 {cid, mid, ik, ak, ek, ts, nonce, sig}
+       sig = Ed25519(sign, canonical({"t":"MUR-HS1-V2", cid, mid, ik, ak, ek, ts, nonce}))
+S → C: hs2 {cid, mid, ik, ak, ek, ts, hs1, nonce, sig}
+       sig = Ed25519(sign, canonical({"t":"MUR-HS2-V2", cid, mid, ik, ak, ek, ts, hs1, nonce}))
+```
+
+donde `ik` es la clave pública Ed25519 de identidad (firma), `ak` la X25519 estática (solo cross-check de identidad) y `ek` la **X25519 efímera generada por handshake**. Las claves de sesión se derivan con HKDF-SHA256 a partir del secreto efímero compartido `X25519(ek_sk_local, ek_pk_peer)`, nunca de la clave estática. El secreto efímero se destruye al establecer la sesión. El transcript autenticado (hs1 hash en hs2, nonce firmado, roles e identificadores) impide sustitución, replay y suplantación. Un nodo V2 rechaza handshakes V1 (no degradación silenciosa a negociación insegura).
+
+**Consecuencia de seguridad:** el compromiso posterior de una clave de identidad de largo plazo **no** permite descifrar sesiones pasadas cuyas claves efímeras fueron destruidas (PFS). Verificado en `tests/unit/test_security.py` (TestHandshakeV2PFS).
 
 ## 4. Modelo de amenazas
 
@@ -74,20 +76,16 @@ S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
 
 ### Amenazas NO mitigadas (límites honestos)
 
-- **Sin perfecta seguridad hacia delante (PFS)**: el acuerdo es
-  X25519 estático-estático. Si se comprometen las claves de largo plazo,
-  sesiones pasadas pueden descifrarse. Mitigación futura: claves
-  efímeras por sesión (patrón Noise_XX) o Double Ratchet.
 - **Confianza de primer uso (TOFU)**: en el primer contacto, la clave se
   acepta porque la invitación/anuncio llegó por un canal fuera de banda.
   El fingerprint del perfil permite verificación humana; no hay CA ni
   web-of-trust en el MVP.
-- **mDNS es información, no identidad**: los anuncios LAN no van firmados.
-  Llevan `mur_id`, huella y clave pública Ed25519 (`ik`); el nodo comprueba
-  que la huella corresponde a la clave antes de registrar al par, pero el
-  canal sigue siendo TOFU: un atacante en la LAN podría anunciar una
-  identidad nueva o suplantar un `mur_id` aún no conocido (no uno ya
-  registrado con otra clave: el cross-check lo detecta).
+- **mDNS firmado pero TOFU para identidades nuevas**: los anuncios mDNS
+  van firmados con Ed25519 (ts + nonce + anti-replay), por lo que no pueden
+  ser alterados ni retransmitidos. Sin embargo, un atacante en la LAN puede
+  anunciar una **identidad nueva** aún no conocida por el nodo (TOFU inicial);
+  una vez registrada, cualquier anuncio posterior con huella/clave distinta
+  se rechaza con incidente (`mdns_identity_incompatible`).
 - **API local en loopback asume máquina confiable**: el token protege
   contra otros procesos/usuarios; no hay multi-usuario ni roles en el MVP.
 - **SQLite un solo escritor**: la concurrencia se maneja con WAL y
@@ -134,10 +132,12 @@ la política de gobernanza.
 
 ## 7. Verificación
 
-- `tests/unit/test_security.py`: firmas, AEAD, sesiones, handshake,
-  suplantación, transcript binding, secretos.
+- `tests/unit/test_security.py`: firmas, AEAD, sesiones, handshake V1 y
+  V2 (PFS), suplantación, transcript binding, secretos. TestHandshakeV2PFS
+  verifica que el compromiso de la clave de identidad no permite descifrar
+  sesiones pasadas.
 - `tests/unit/test_discovery.py`: propiedades TXT del anuncio mDNS
-  (incluye clave pública y huella coherente, endpoint `/ws/node`),
+  (incluye clave pública, huella, firma, endpoint `/ws/node`),
   registro como `DISCOVERED` sin conexión automática, rechazo con
   incidente de anuncios con huella o clave manipuladas.
 - `tests/integration/test_discovery_mdns.py`: anuncio y escucha mDNS
