@@ -103,7 +103,9 @@ async def test_provider(request: Request, name: str, payload: ProviderTest | Non
       primer éxito. Los errores de autenticación/red/servidor detienen la
       secuencia (reintentar con otro modelo no ayuda); los errores
       "inválidos" (p. ej. modelo inexistente) pasan al siguiente modelo.
-    - Sin modelos configurados se usa el valor por defecto del adaptador.
+    - Sin modelos configurados se descubren los reales del proveedor
+      (GET /models, /v1beta/models o /api/tags según el tipo) y se prueban;
+      si el descubrimiento falla, se usa el valor por defecto del adaptador.
     """
     container = _c(request)
     config = container.provider_registry.get_config(name)
@@ -114,10 +116,22 @@ async def test_provider(request: Request, name: str, payload: ProviderTest | Non
     requested_model = payload.model if payload else ""
 
     configured = [str(m.get("id", "")) for m in (config.get("models") or []) if m.get("id")]
+    discovered: list[str] = []
+    if not requested_model and not configured:
+        # Sin modelos configurados: descubrir los reales del proveedor
+        # (GET /models, /v1beta/models o /api/tags según el tipo) en vez de
+        # depender del valor por defecto del adaptador, que puede no existir.
+        try:
+            encontrados = await adapter.discover_models()
+            discovered = [str(m.get("id", "")) for m in encontrados if m.get("id")]
+        except Exception:  # noqa: BLE001 - la prueba continúa con el default
+            discovered = []
     if requested_model:
         candidates = [requested_model]
     elif configured:
         candidates = configured[:5]  # acotado: no disparar decenas de llamadas
+    elif discovered:
+        candidates = discovered[:5]
     else:
         candidates = [""]  # "" => valor por defecto del adaptador
 
@@ -152,12 +166,17 @@ async def test_provider(request: Request, name: str, payload: ProviderTest | Non
         "simulated": response.simulated,
         "models_tried": tried,
     }
+    notas: list[str] = []
+    if discovered and not configured and not requested_model:
+        notas.append("modelos descubiertos en el proveedor (ninguno configurado)")
     if len(tried) > 1:
-        result["note"] = (
+        notas.append(
             f"probados {len(tried)} modelos; el último error se muestra"
             if not response.ok
             else f"éxito con el modelo {tried[-1]} tras probar {len(tried)}"
         )
+    if notas:
+        result["note"] = " · ".join(notas)
     return result
 
 

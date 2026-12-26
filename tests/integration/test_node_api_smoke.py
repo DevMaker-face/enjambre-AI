@@ -329,6 +329,58 @@ class TestProviders:
         assert data["ok"] is False
         assert fake.calls == ["b"]  # sólo el modelo pedido, sin recorrer la lista
 
+    def test_test_provider_discovers_models_when_none_configured(self, node, monkeypatch):
+        """Sin modelos configurados, la prueba descubre los reales del
+        proveedor en vez de caer en el valor por defecto del adaptador."""
+        from mur_providers.adapters import CompletionResponse
+
+        client, container = node
+        client.post(
+            "/api/providers",
+            json={
+                "name": "sindesc",
+                "type": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "api_key": "clavedefalso",
+            },
+        )
+
+        class _FakeAdapter:
+            name = "sindesc"
+
+            def __init__(self):
+                self.calls = []
+
+            async def discover_models(self):
+                return [{"id": "real-1"}, {"id": "real-2"}]
+
+            async def complete(self, req):
+                self.calls.append(req.model)
+                if req.model == "real-1":
+                    return CompletionResponse(
+                        ok=False,
+                        error="HTTP 404: The model does not exist",
+                        error_kind="invalid",
+                        provider=self.name,
+                        model=req.model,
+                    )
+                return CompletionResponse(ok=True, text="listo", provider=self.name, model=req.model)
+
+            async def close(self):
+                pass
+
+        fake = _FakeAdapter()
+        monkeypatch.setattr(
+            container.provider_registry, "build_adapters_for", lambda name: fake
+        )
+        response = client.post("/api/providers/sindesc/test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ok"] is True
+        assert data["model"] == "real-2"
+        assert data["models_tried"] == ["real-1", "real-2"]
+        assert "descubiertos" in data.get("note", "")
+
     def test_test_provider_stops_on_auth_error(self, node, monkeypatch):
         """Un fallo de autenticación no se reintenta con otros modelos."""
         from mur_providers.adapters import CompletionResponse

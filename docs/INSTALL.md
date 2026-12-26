@@ -21,7 +21,7 @@ python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 
 # 3. Verificar
-.venv\Scripts\python -m pytest -q        # 288 pruebas
+.venv\Scripts\python -m pytest -q        # 289 pruebas
 ```
 
 ### Arranque de un nodo
