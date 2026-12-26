@@ -201,7 +201,39 @@ cuatro adaptadores está cubierta con un servidor stub local en
 `tests/unit/test_providers_real_http.py`; la prueba contra los endpoints
 oficiales requiere la clave real del operador y no se ejecuta por defecto.
 
-## 10. Comprobación automatizada
+## 10. Señalización y modo relay (conectividad fuera de LAN — opcional)
+
+Por defecto, los tres MUR se comunican en LAN/loopback mediante conexión
+WebSocket directa (`ws://<host>:<puerto>/ws/node`). Para conectar nodos
+en redes independientes, se requiere:
+
+1. **Servidor de señalización** desplegado y accesible desde todas las redes:
+   ```powershell
+   # En el servidor de señalización
+   uvicorn server:app --port 8200
+   # o con Docker (por crear): configurar MUR_SIGNALING_HOST y MUR_SIGNALING_PORT
+   ```
+2. **Configurar `MUR_RELAY_ENDPOINT`** en cada nodo MUR:
+   ```powershell
+   $env:MUR_RELAY_ENDPOINT="ws://signal-host:8200/signal/mur-01"
+   .\scripts\run_three.ps1
+   ```
+3. **STUN/TURN** (para NAT traversal y relay cuando la conexión directa
+   falle): configurar servidores STUN/TURN externos. No incluidos en este
+   MVP; requieren infraestructura adicional.
+
+**Estado:** el modo relay está implementado en `MurTransport` y el
+servidor de señalización en `infrastructure/signaling/server.py`, pero
+**no se ha validado entre redes independientes** (no hay servidor de
+señalización, STUN ni TURN desplegado en la máquina de desarrollo). No
+declarar conectividad fuera de LAN como operativa sin pruebas reales.
+
+> El servidor de señalización solo reenvía frames cifrados y frames
+> públicos de handshake; nunca accede a claves privadas ni contenido
+> descifrado. Los endpoints declarados por los nodos no se usan como
+> prueba de identidad (se verifica en el handshake MUR-HS-V2).
+
+## 11. Comprobación automatizada
 
 El mismo ciclo está cubierto por pruebas automatizadas:
 
@@ -209,3 +241,12 @@ El mismo ciclo está cubierto por pruebas automatizadas:
 .venv\Scripts\python -m pytest tests/e2e -q          # tres procesos nodo reales
 .venv\Scripts\python -m pytest tests/integration -q  # dos nodos reales, mDNS real, reconexión
 ```
+
+## 12. Despliegue y Android — estado de validación
+
+| Área | Estado | Nota |
+|------|--------|------|
+| Docker Compose | ⚠️ No validado | `docker-compose.yml` revisado por estructura, pero Docker Desktop no instalado en la máquina de desarrollo; no se pudo ejecutar `docker compose up` |
+| APK Android | ⚠️ Compilado, no instalado | `app-debug.apk` generado (`apps/web/android/app/build/outputs/apk/debug/app-debug.apk`), pero no se pudo instalar ni validar comunicación real (`adb` no disponible, sin dispositivo/emulador) |
+| Conectividad entre redes | ⚠️ No validada | Requiere servidor de señalización, STUN/TURN y pruebas entre redes independientes |
+

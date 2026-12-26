@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import os
 import secrets as pysecrets
 import time
 from datetime import timedelta
@@ -139,6 +140,7 @@ class NodeContainer:
                 rate_limit_per_min=int(
                     self.gov.policy().get("rate_limit_messages_per_min", 60)
                 ),
+                relay_endpoint=os.environ.get("MUR_RELAY_ENDPOINT", ""),
             ),
             get_peer_public_key=self._peer_public_key,
             get_peer_endpoint=self._peer_endpoint,
@@ -173,6 +175,7 @@ class NodeContainer:
         await self.task_engine.start()
         self.coop.bind_loop(asyncio.get_running_loop())
         self._start_mdns()
+        await self.transport.start_relay()
         self._maintenance_task = asyncio.create_task(self._maintenance_loop())
         self.obs.event(
             "node.started",

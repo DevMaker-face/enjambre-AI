@@ -186,9 +186,20 @@ lógica de seguridad crítica vive exclusivamente en el backend.
   El descubridor verifica firma, antigüedad, anti-replay y correspondencia
   huella/clave antes de registrar al par como `DISCOVERED` (nunca conecta
   automáticamente).
-- **Señalización** (`infrastructure/signaling`): OPCIONAL y
-  experimental; reenvía frames sin interpretarlos ni almacenarlos. Fuera
-  del alcance del MVP (ver docs/SECURITY.md § Conectividad remota).
+- **Señalización** (`infrastructure/signaling`): servicio OPCIONAL de
+  reenvío de frames entre nodos identificados por `mur_id`. Mantiene
+  conexiones WebSocket persistentes y reenvía frames (`{"to": ...,
+  "frame": ...}`) sin interpretarlos. No almacena identidades privadas,
+  no ve contenido descifrado (AEAD E2E) y no registra IPs como prueba
+  de identidad. Endpoints `/health` y `/nodes` para monitoreo. Fuera del
+  alcance del MVP (ver docs/SECURITY.md § Conectividad remota).
+- **Modo relay** (`packages/transport/mur_transport`): cuando
+  `MUR_RELAY_ENDPOINT` está configurado, el transporte reenvía frames
+  cifrados a través del servidor de señalización en lugar de dialar
+  directamente al par. El handshake MUR-HS-V2 ocurre end-to-end; el
+  relay solo ve frames cifrados. Implementado pero no validado entre
+  redes independientes (requiere servidor de señalización, STUN/TURN
+  externos).
 
 ## 7. Decisiones
 

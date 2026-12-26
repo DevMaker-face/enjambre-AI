@@ -14,6 +14,12 @@
 #     # MUR-01: http://127.0.0.1:8101  (token: docker exec mur-01 cat /data/api_token)
 #     # MUR-02: http://127.0.0.1:8102
 #     # MUR-03: http://127.0.0.1:8103
+#
+# IMPORTANTE: En la máquina de desarrollo de este MVP no hay Docker
+# Desktop instalado, por lo que este compose no ha podido ejecutarse
+# ni validarse realmente. Se revisó por estructura y coherencia.
+# Para validar: instalar Docker Desktop en Windows 11 y ejecutar
+# `docker compose up --build`.
 # ============================================================
 services:
   mur-01:
@@ -24,13 +30,25 @@ services:
     environment:
       MUR_DATA_DIR: /data
       MUR_NAME: MUR-01
+      MUR_HOST: 0.0.0.0
+      MUR_PORT: 8101
       MUR_CAPABILITIES: summarization
       MUR_MDNS_ENABLED: "false"
+      # MUR_RELAY_ENDPOINT: ws://signal:8200/signal/mur-01  # descomentar para señalización
+      # MUR_API_TOKEN: <token opcional; si falta se genera>
     ports:
       - "8101:8101"
     volumes:
       - mur-01-data:/data
+    networks:
+      - mur_network
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/api/system/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   mur-02:
     build:
@@ -40,13 +58,26 @@ services:
     environment:
       MUR_DATA_DIR: /data
       MUR_NAME: MUR-02
+      MUR_HOST: 0.0.0.0
+      MUR_PORT: 8101
       MUR_CAPABILITIES: translation
       MUR_MDNS_ENABLED: "false"
+      # MUR_RELAY_ENDPOINT: ws://signal:8200/signal/mur-02
     ports:
       - "8102:8101"
     volumes:
       - mur-02-data:/data
+    networks:
+      - mur_network
     restart: unless-stopped
+    depends_on:
+      - mur-01
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/api/system/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   mur-03:
     build:
@@ -56,13 +87,47 @@ services:
     environment:
       MUR_DATA_DIR: /data
       MUR_NAME: MUR-03
+      MUR_HOST: 0.0.0.0
+      MUR_PORT: 8101
       MUR_CAPABILITIES: review
       MUR_MDNS_ENABLED: "false"
+      # MUR_RELAY_ENDPOINT: ws://signal:8200/signal/mur-03
     ports:
       - "8103:8101"
     volumes:
       - mur-03-data:/data
+    networks:
+      - mur_network
     restart: unless-stopped
+    depends_on:
+      - mur-01
+      - mur-02
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8101/api/system/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # Servicio de señalización opcional (para conectividad fuera de LAN).
+  # Descomentar y configurar MUR_RELAY_ENDPOINT en cada nodo para usarlo.
+  # signaling:
+  #   build:
+  #     context: .
+  #     dockerfile: infrastructure/signaling/Dockerfile  # por crear
+  #   container_name: mur-signaling
+  #   ports:
+  #     - "8200:8200"
+  #   environment:
+  #     MUR_SIGNALING_HOST: 0.0.0.0
+  #     MUR_SIGNALING_PORT: 8200
+  #   networks:
+  #     - mur_network
+  #   restart: unless-stopped
+
+networks:
+  mur_network:
+    driver: bridge
 
 volumes:
   mur-01-data:

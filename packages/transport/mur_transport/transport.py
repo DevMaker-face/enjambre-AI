@@ -89,6 +89,14 @@ class TransportConfig:
     max_reconnect_backoff: float = 60.0
     dedup_max_entries: int = 5000
     reconnect_backoff_base: float = 2.0
+    # --- señalización / relay (opcional) ---
+    # Cuando se configura, el transporte reenvía frames cifrados a través
+    # del servidor de señalización en lugar de dialar directamente al par.
+    # El handshake MUR-HS-V2 sigue ocurriendo end-to-end; el relay solo ve
+    # frames cifrados y nunca accede a claves privadas ni contenido.
+    relay_endpoint: str | None = None
+    relay_reconnect_interval: float = 5.0
+    relay_max_retries: int = 5
 
 
 @dataclass
@@ -162,6 +170,50 @@ class _WebsocketsAdapter:
         await self._ws.close(code)
 
 
+class _RelayWSAdapter:
+    """WebSocketLike que envía/recibe a través del servidor de señalización.
+
+    send_text reenvía un frame cifrado a un par concreto vía señalización.
+    receive_text espera en una cola de mensajes recibidos del señalizador
+    dirigidos a este par.
+    """
+
+    def __init__(self, transport: "MurTransport", peer_mur_id: str) -> None:
+        self._transport = transport
+        self._peer_mur_id = peer_mur_id
+        self._queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self._closed = False
+
+    async def send_text(self, data: str) -> None:
+        if self._closed:
+            raise ConnectionError("relay cerrado")
+        try:
+            frame = json.loads(data)
+        except (json.JSONDecodeError, ValueError):
+            raise ConnectionError("frame no es JSON válido") from None
+        await self._transport._send_via_relay(self._peer_mur_id, frame)
+
+    async def receive_text(self) -> str:
+        if self._closed:
+            raise ConnectionError("relay cerrado")
+        item = await self._queue.get()
+        if item is None:
+            raise ConnectionError("relay cerrado por el par")
+        return item
+
+    async def close(self, code: int = 1000) -> None:
+        self._closed = True
+        try:
+            await self._queue.put(None)
+        except Exception:
+            pass
+
+    def _deliver(self, frame_json: str) -> None:
+        """Llamado por el bucle de relay cuando llega un frame de este par."""
+        if not self._closed:
+            self._queue.put_nowait(frame_json)
+
+
 class MurTransport:
     """Gestiona las sesiones cifradas y la entrega de mensajes del nodo."""
 
@@ -201,6 +253,16 @@ class MurTransport:
         self._handler_tasks: set[asyncio.Task] = set()
         self._shutdown = False
         self._conn_lock = asyncio.Lock()
+        self._temp_handshake_handlers: dict[str, EventHandler] = {}
+        self._pending_hs2: dict[str, tuple[asyncio.Event, dict]] = {}
+        # --- estado de relay (señalización) ---
+        self._relay_endpoint = self._cfg.relay_endpoint
+        self._relay_ws: WebSocketLike | None = None
+        self._relay_task: asyncio.Task | None = None
+        self._relay_pending: dict[str, asyncio.Event] = {}
+        self._relay_pending_lock = asyncio.Lock()
+        self._relay_connected = asyncio.Event()
+        self._relay_shutdown = False
 
     # ------------------------------------------------------------ registro
     @property
@@ -293,13 +355,21 @@ class MurTransport:
                 self._on_event("connection.closed", {"peer": conn.peer_mur_id, "direction": "in"})
 
     async def ensure_connection(self, peer_mur_id: str, endpoint: str | None = None) -> PeerConnection:
-        """Devuelve una sesión establecida con el par; diala si no existe."""
+        """Devuelve una sesión establecida con el par; diala si no existe.
+
+        Cuando ``relay_endpoint`` está configurado, la conexión se establece
+        a través del servidor de señalización en lugar de dialar directamente
+        al par. El handshake MUR-HS-V2 ocurre end-to-end; el relay solo ve
+        frames cifrados.
+        """
         async with self._conn_lock:
             existing = self._established_conn(peer_mur_id)
             if existing is not None:
                 return existing
             if self._shutdown:
                 raise DeliveryFailed(peer_mur_id, "", "transporte en cierre")
+            if self._relay_endpoint:
+                return await self._ensure_via_relay(peer_mur_id)
             endpoint = endpoint or (
                 self._get_peer_endpoint(peer_mur_id) if self._get_peer_endpoint else None
             )
@@ -461,7 +531,215 @@ class MurTransport:
             self._unregister_conn(conn)
         self._on_event("session.closed_local", {"peer": peer_mur_id, "reason": reason})
 
+
     async def shutdown(self) -> None:
+        self._shutdown = True
+        await self.stop_relay()
+        for task in list(self._reconnect_tasks.values()):
+            task.cancel()
+        self._reconnect_tasks.clear()
+        for task in list(self._handler_tasks):
+            task.cancel()
+        if self._handler_tasks:
+            await asyncio.gather(*self._handler_tasks, return_exceptions=True)
+        self._handler_tasks.clear()
+        for conns in list(self._connections.values()):
+            for conn in conns:
+                conn.closed = True
+                if conn._heartbeat_task:
+                    conn._heartbeat_task.cancel()
+                await self._safe_close(conn.ws, 1000)
+        self._connections.clear()
+        for pending in self._pending.values():
+            pending.failed = True
+            pending.error = "transporte en cierre"
+            pending.event.set()
+        self._pending.clear()
+
+
+    # ---------------------------------------------------------- señalización / relay
+    async def start_relay(self) -> None:
+        if not self._relay_endpoint:
+            return
+        if self._relay_task is not None:
+            return
+        self._relay_shutdown = False
+        self._relay_task = asyncio.create_task(self._relay_loop())
+
+    async def stop_relay(self) -> None:
+        self._relay_shutdown = True
+        if self._relay_task is not None:
+            self._relay_task.cancel()
+            self._relay_task = None
+        if self._relay_ws is not None:
+            try:
+                await self._relay_ws.close(1000)
+            except Exception:
+                pass
+            self._relay_ws = None
+        self._relay_connected.clear()
+
+    async def _relay_loop(self) -> None:
+        while not self._relay_shutdown:
+            try:
+                ws = await self._connector(self._relay_endpoint, self._cfg.connect_timeout)
+                self._relay_ws = ws
+                self._relay_connected.set()
+                self._on_event("relay.connected", {"endpoint": self._relay_endpoint})
+                while not self._relay_shutdown:
+                    try:
+                        raw = await ws.receive_text()
+                    except (ConnectionError, OSError):
+                        break
+                    try:
+                        message = json.loads(raw)
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    if not isinstance(message, dict):
+                        continue
+                    from_peer = message.get("from", "")
+                    frame = message.get("frame")
+                    if not from_peer or frame is None:
+                        continue
+                    await self._relay_receive_frame(from_peer, frame)
+            except (ConnectionError, OSError, asyncio.TimeoutError) as exc:
+                self._relay_connected.clear()
+                self._on_incident(
+                    "connectivity", "warning",
+                    {"stage": "relay_connect", "error": str(exc)},
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("error en el bucle de relay")
+            if not self._relay_shutdown:
+                await asyncio.sleep(self._cfg.relay_reconnect_interval)
+        self._relay_connected.clear()
+        self._relay_ws = None
+
+    async def _relay_receive_frame(self, from_peer: str, frame: dict) -> None:
+        frame_type = frame.get("t", "")
+        # Si es un hs2 y estamos esperando hs2 de este par, entregarlo al pending.
+        if frame_type == "hs2":
+            pending = self._pending_hs2.get(from_peer)
+            if pending is not None:
+                event, hello = pending
+                hello_from_peer = hello  # el hello original enviado
+                event.set()
+                # Guardamos el ack para que _ensure_via_relay lo lea
+                self._pending_hs2[from_peer] = (event, hello, frame)
+                return
+            # hs2 sin quién lo espere: ignorar (no iniciamos handshake como
+            # respondedor ante un hs2 no solicitado).
+            return
+
+        conn = self._established_conn(from_peer)
+        if conn is None:
+            if frame_type == "hs1":
+                try:
+                    ack, responder_ephemeral = build_hello_ack_v2(
+                        frame.get("cid", new_uuid()), frame, self._keys, self._mur_id
+                    )
+                    await self._send_via_relay(from_peer, ack)
+                    session = complete_responder_v2(
+                        frame.get("cid", new_uuid()), frame, ack, self._keys, self._mur_id,
+                        responder_ephemeral,
+                    )
+                    conn = PeerConnection(
+                        peer_mur_id=from_peer,
+                        ws=_RelayWSAdapter(self, from_peer),
+                        session=session,
+                        direction="in",
+                    )
+                    self._register_conn(conn)
+                    self._on_event(
+                        "connection.established",
+                        {"peer": from_peer, "direction": "in", "via": "relay"},
+                    )
+                except (SecurityError, ProtocolError) as exc:
+                    self._on_incident(
+                        "security", "warning",
+                        {
+                            "stage": "relay_inbound_handshake",
+                            "peer": from_peer,
+                            "error": str(exc),
+                        },
+                    )
+                    return
+            else:
+                # Frame sin tipo conocido y sin sesión: ignorar.
+                return
+        await self._handle_frame(json.dumps(frame), conn)
+
+    async def _send_via_relay(self, peer_mur_id: str, frame: dict) -> None:
+        if self._relay_ws is None or not self._relay_connected.is_set():
+            raise DeliveryFailed(peer_mur_id, "", "relay no conectado")
+        message = json.dumps({"to": peer_mur_id, "frame": frame})
+        try:
+            await self._relay_ws.send_text(message)
+        except (ConnectionError, OSError) as exc:
+            self._relay_connected.clear()
+            raise DeliveryFailed(peer_mur_id, "", f"relay send: {exc}") from exc
+
+    async def _ensure_via_relay(self, peer_mur_id: str) -> PeerConnection:
+        async with self._conn_lock:
+            existing = self._established_conn(peer_mur_id)
+            if existing is not None:
+                return existing
+            if self._shutdown:
+                raise DeliveryFailed(peer_mur_id, "", "transporte en cierre")
+            await self.start_relay()
+            for _ in range(int(self._cfg.connect_timeout / 0.25)):
+                if self._relay_connected.is_set():
+                    break
+                await asyncio.sleep(0.25)
+            if not self._relay_connected.is_set():
+                raise DeliveryFailed(peer_mur_id, "", "relay no disponible")
+
+            cid = new_uuid()
+            hello, initiator_ephemeral = build_hello_v2(cid, self._keys, self._mur_id)
+            await self._send_via_relay(peer_mur_id, hello)
+
+            event = asyncio.Event()
+            self._pending_hs2[peer_mur_id] = (event, hello)
+
+            try:
+                await asyncio.wait_for(event.wait(), self._cfg.handshake_timeout)
+            except asyncio.TimeoutError as exc:
+                self._pending_hs2.pop(peer_mur_id, None)
+                raise DeliveryFailed(peer_mur_id, "", "timeout esperando hs2 del relay") from exc
+
+            pending = self._pending_hs2.pop(peer_mur_id, None)
+            if pending is None or len(pending) < 3:
+                raise DeliveryFailed(peer_mur_id, "", "hs2 no recibido por relay")
+            ack_dict = pending[2]
+
+            from mur_security.handshake import (
+                verify_hello_ack_v2, complete_initiator_v2, cross_check_public_key,
+            )
+            peer_mid, ik, _ak_static, peer_ek = verify_hello_ack_v2(ack_dict, hello)
+            if peer_mid != peer_mur_id:
+                raise DeliveryFailed(peer_mur_id, "", f"relay respondió como {peer_mid}")
+            stored = self._get_peer_public_key(peer_mid) if self._get_peer_public_key else None
+            cross_check_public_key(peer_mid, ik, stored)
+            session = complete_initiator_v2(
+                cid, hello, ack_dict, self._keys, self._mur_id, initiator_ephemeral
+            )
+            conn = PeerConnection(
+                peer_mur_id=peer_mur_id,
+                ws=_RelayWSAdapter(self, peer_mur_id),
+                session=session,
+                direction="out",
+            )
+            self._register_conn(conn)
+            self._reconnect_attempts.pop(peer_mur_id, None)
+            self._closed_peers.discard(peer_mur_id)
+            self._on_event(
+                "connection.established",
+                {"peer": peer_mur_id, "direction": "out", "via": "relay"},
+            )
+            return conn
+
         self._shutdown = True
         for task in list(self._reconnect_tasks.values()):
             task.cancel()

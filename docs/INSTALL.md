@@ -21,7 +21,7 @@ python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 
 # 3. Verificar
-.venv\Scripts\python -m pytest -q        # 265 pruebas
+.venv\Scripts\python -m pytest -q        # 270 pruebas
 ```
 
 ### Arranque de un nodo
@@ -96,6 +96,16 @@ Configuración en `.env` de `apps/web`:
 VITE_API_BASE=http://127.0.0.1:8101
 VITE_API_TOKEN=<token del nodo>   # opcional; si falta, la app pregunta el token
 ```
+
+### Android (Capacitor)
+
+El APK debug se compiló correctamente desde el código actual (`apps/web/android/app/build/outputs/apk/debug/app-debug.apk`), pero **no se pudo instalar ni validar la comunicación real** porque `adb` no está disponible y no hay dispositivo/emulador conectado. Para validar:
+
+1. Instalar Android Studio y configurar un emulador o conectar un dispositivo.
+2. Ejecutar `npm run build` y `npx cap sync` en `apps/web`.
+3. Ejecutar `.\gradlew.bat assembleDebug` en `apps/web/android` (requiere `ANDROID_HOME`).
+4. Instalar con `adb install app-debug.apk`.
+5. Configurar `VITE_API_BASE` para apuntar al nodo MUR (p. ej. `http://10.0.2.2:8101` en emulador, `http://192.168.1.50:8101` en dispositivo físico en LAN).
 
 ## Instalación en Linux
 

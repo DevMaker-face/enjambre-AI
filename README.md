@@ -30,17 +30,19 @@ recursos.
 | Cooperación multiagente (negociación, delegación, verificación con evidencia) | ✅ probado |
 | Conocimiento compartido con procedencia y permisos | ✅ probado |
 | Gobernanza y presupuestos | ✅ probado |
-| Interfaz PWA mobile-first + Android (Capacitor) | ✅ probado |
+| Interfaz PWA mobile-first + Android (Capacitor) | ✅ APK debug compilado; instalación y comunicación real pendientes |
 | Reconexión automática tras caída del par y recuperación tras reinicio | ✅ probado |
-| Pruebas: 265 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Servicio de señalización + modo relay (conectividad fuera de LAN) | ⚠️ implementado; requiere servidor de señalización, STUN/TURN y pruebas entre redes independientes |
+| Pruebas: 270 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 
 ### Requisitos
 
 - Python 3.12+ (desarrollado y probado con 3.13)
-- Node 20+ (solo para la PWA)
-- Docker (opcional; para la demo de tres instancias)
+- Node 20+ (solo para la PWA y Android)
+- Docker Desktop (opcional; para la demo de tres instancias). **No instalado en la máquina de desarrollo; no validado realmente.**
+- Servidor de señalización, STUN y TURN (opcional; para conectividad fuera de LAN). **No validado.**
 
 ### Tres instancias locales (Windows)
 
@@ -60,6 +62,8 @@ docker compose up --build
 # Token de cada nodo: docker exec mur-01 cat /data/api_token  (mur-02, mur-03)
 ```
 
+> **Estado de Docker:** `docker-compose.yml` y `Dockerfile` revisados por estructura, pero **no se pudo ejecutar `docker compose up`** porque Docker Desktop no está instalado en la máquina de desarrollo. Validar con Docker Desktop en Windows 11 antes de usar en producción.
+
 ### Un solo nodo (desarrollo)
 
 ```powershell
@@ -74,7 +78,7 @@ El token de la API REST se genera en el primer arranque
 ### Pruebas
 
 ```powershell
-scripts\test_all.ps1        # 258 pruebas: unit, integración, seguridad, e2e
+scripts\test_all.ps1        # 270 pruebas: unit, integración, seguridad, e2e
 # o manualmente:
 .venv\Scripts\python -m pytest -q
 ```

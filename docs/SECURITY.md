@@ -105,13 +105,24 @@ El MVP está diseñado para **red local** (LAN o bridge de Docker). Un
 WebSocket **no** es una solución automática de conectividad P2P universal:
 
 - Detrás de NAT simétrica/CGNAT se requiere NAT traversal (ICE/STUN/TURN)
-  o un relay confiable. El servicio de señalización incluido
-  (`infrastructure/signaling`) es un esqueleto experimental: reenvía
-  frames sin interpretarlos y **no** implementa holes punching.
+  o un relay confiable. El transporte MUR incluye un **modo relay** que
+  reenvía frames cifrados a través de un servidor de señalización
+  (`infrastructure/signaling/server.py`). El señalización solo ve frames
+  cifrados y frames públicos de handshake; nunca accede a claves privadas
+  ni contenido descifrado. El modo relay **no se ha validado entre redes
+  independientes** (no hay servidor de señalización, STUN ni TURN
+  desplegados en la máquina de desarrollo).
+- El servicio de señalización reenvía frames sin interpretarlos y **no**
+  implementa holes punching. Ambos nodos deben poder conectar al servidor
+  de señalización.
 - Despliegues remotos deben usar TLS (certificados válidos), firewall
   restrictivo y disponibilidad explícita del nodo.
 - Las identidades y el cifrado E2E no dependen del relay: solo el
   transporte lo usa.
+- El servidor de señalización no almacena identidades privadas, no decide
+  relaciones sociales y no registra direcciones IP como prueba de identidad.
+  Los endpoints son declarativos y se verifican criptográficamente en el
+  handshake MUR-HS-V2.
 
 ## 6. Gobernanza: jerarquía no anulable
 

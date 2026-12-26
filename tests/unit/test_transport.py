@@ -442,3 +442,77 @@ class TestReconnectionBackoff:
         transport._maybe_schedule_reconnect("mur_peer")
         assert "mur_peer" not in transport._reconnect_tasks
         await transport.shutdown()
+
+
+class TestRelaySignaling:
+    """Pruebas del modo relay (señalización) sin servidor real."""
+
+    def _transport_with_relay(self, tmp_path, relay_endpoint: str | None = None):
+        store = IdentityStore(tmp_path / "r")
+        identity = store.load_or_create(name="R")
+        return MurTransport(
+            keys=identity.keys,
+            mur_id=identity.mur_id,
+            config=_fast_config(
+                reconnect_backoff_base=0.01,
+                max_reconnect_backoff=0.05,
+                relay_endpoint=relay_endpoint or "",
+            ),
+            get_peer_endpoint=lambda mid: "ws://peer/ws/node",
+        )
+
+    async def test_relay_endpoint_empty_is_noop(self, tmp_path):
+        transport = self._transport_with_relay(tmp_path, None)
+        assert transport._relay_endpoint == ""
+        await transport.start_relay()  # no debe lanzar ni crear tarea
+        assert transport._relay_task is None
+        await transport.stop_relay()
+        await transport.shutdown()
+
+    async def test_send_via_relay_without_connection_fails(self, tmp_path):
+        transport = self._transport_with_relay(tmp_path, "ws://relay/signal")
+        try:
+            with pytest.raises(DeliveryFailed):
+                await transport._send_via_relay("mur_peer", {"t": "enc", "c": "x", "s": 0, "d": "y"})
+        finally:
+            await transport.shutdown()
+
+    async def test_relay_receive_hs2_without_pending_is_ignored(self, tmp_path):
+        transport = self._transport_with_relay(tmp_path, "ws://relay/signal")
+        try:
+            # hs2 sin quién lo espere: debe ignorarse, no lanzar
+            await transport._relay_receive_frame(
+                "mur_peer",
+                {"t": "hs2", "cid": "c1", "mid": "mur_peer", "ik": "ik", "ak": "ak",
+                 "ek": "ek", "ts": "t", "hs1": "h", "nonce": "n", "sig": "s"},
+            )
+            # No debe haber creado conexión ni pending
+            assert transport._established_conn("mur_peer") is None
+            assert "mur_peer" not in transport._pending_hs2
+        finally:
+            await transport.shutdown()
+
+    async def test_relay_receive_unknown_frame_type_ignored(self, tmp_path):
+        transport = self._transport_with_relay(tmp_path, "ws://relay/signal")
+        try:
+            await transport._relay_receive_frame("mur_peer", {"t": "desconocido"})
+            assert transport._established_conn("mur_peer") is None
+        finally:
+            await transport.shutdown()
+
+    async def test_ensure_connection_uses_relay_when_configured(self, tmp_path, monkeypatch):
+        """ensure_connection con relay_endpoint llama a _ensure_via_relay."""
+        transport = self._transport_with_relay(tmp_path, "ws://relay/signal")
+        try:
+            called = []
+
+            async def fake_ensure_via_relay(peer_mur_id):
+                called.append(peer_mur_id)
+                raise DeliveryFailed(peer_mur_id, "", "simulado")
+
+            transport._ensure_via_relay = fake_ensure_via_relay  # type: ignore[method-assign]
+            with pytest.raises(DeliveryFailed):
+                await transport.ensure_connection("mur_peer")
+            assert called == ["mur_peer"]
+        finally:
+            await transport.shutdown()

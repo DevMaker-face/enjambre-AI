@@ -22,12 +22,20 @@ aceptación, pero sí acota el alcance de la demo.
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
-| Sin NAT traversal (ICE/STUN/TURN) | Conexiones remotas simétricas/CGNAT requieren configuración manual | Integrar ICE con STUN/TURN; el servicio de señalización incluido es un esqueleto experimental |
-| El servicio de señalización no está integrado al transporte | Los nodos se conectan directamente (LAN/bridge) | Modo "relay" en MurTransport usando la señalización como endpoint intermedio |
+| Sin NAT traversal (ICE/STUN/TURN) válido en infraestructura real | Conexiones remotas simétricas/CGNAT requieren configuración manual | Integrar ICE con STUN/TURN; el servicio de señalización y modo relay están implementados en el transporte pero requieren servidor de señalización, STUN y TURN externos para validarse entre redes independientes |
+| El servicio de señalización no está desplegado | Los nodos se conectan directamente (LAN/bridge) | Desplegar `infrastructure/signaling/server.py` y configurar `MUR_RELAY_ENDPOINT` en cada nodo |
+| Modo relay no probado entre redes independientes | No se puede declarar conectividad fuera de LAN como operativa | Pruebas reales con tres nodos en redes independientes, servidor de señalización accesible y credenciales STUN/TURN |
 | Sin enrutamiento global ni DHT | El descubrimiento es LAN + invitaciones (decisión deliberada del MVP) | Directorio opcional firmado o DHT cuando se justifique |
 | Sesiones punto a punto sin relay de mensajes store-and-forward | Si el par está offline, la entrega falla tras reintentos | Cola store-and-forward en un nodo relay confiable (fuera del modelo local-first actual) |
 
-## 3. Escalabilidad y persistencia
+## 3. Despliegue y multiplataforma
+
+| Limitación | Impacto | Camino de mejora |
+|------------|---------|------------------|
+| Docker Compose no ejecutado | `docker-compose.yml` revisado por estructura pero no validado realmente | Instalar Docker Desktop en Windows 11 y ejecutar `docker compose up --build` |
+| APK Android compilado pero no instalado | `app-debug.apk` generado pero no se validó instalación, comunicación, autenticación ni persistencia | Instalar en emulador/dispositivo con `adb`, configurar `VITE_API_BASE`, probar conexión con nodo real |
+| Rotación de claves durante sesiones largas | No implementada (PFS es por handshake, no continuo dentro de una sesión) | Diseño documentado: re-handshake MUR-HS-V2 periódico; no se implementó Double Ratchet por falta de garantía criptográfica verificable |
+
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
@@ -37,6 +45,8 @@ aceptación, pero sí acota el alcance de la demo.
 | Integración de objetivos determinista (concatenación) | La fusión de salidas no usa LLM | Integración con LLM vía el enrutador (interfaz ya prevista) |
 
 ## 4. Inteligencia y modelos
+
+## 3. Escalabilidad y persistencia
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
