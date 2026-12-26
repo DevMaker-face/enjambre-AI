@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from mur_kernel.ids import fingerprint
-from mur_node.container import NodeContainer
+from mur_node.container import NodeContainer, REPO_ROOT
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
