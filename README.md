@@ -25,12 +25,13 @@ recursos.
 | Red social autónoma (estados, bloqueos, capacidades) | ✅ probado |
 | Protocolo de mensajería versionado (ACK, dedup, expiración, rate limit) | ✅ probado |
 | Motor cognitivo (objetivos, planificación, herramientas, evaluación) | ✅ probado |
-| Multiproveedor de IA (OpenAI, Anthropic, Gemini, Ollama, simulador) | ✅ probado (simulador); reales opt-in |
+| Multiproveedor de IA (OpenAI, Anthropic, Gemini, Ollama, simulador) | ✅ probado (simulador + ruta HTTP real con stub local); endpoints oficiales opt-in |
 | Cooperación multiagente (negociación, delegación, verificación con evidencia) | ✅ probado |
 | Conocimiento compartido con procedencia y permisos | ✅ probado |
 | Gobernanza y presupuestos | ✅ probado |
 | Interfaz PWA mobile-first + Android (Capacitor) | ✅ probado |
-| Pruebas: 229 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Reconexión automática tras caída del par y recuperación tras reinicio | ✅ probado |
+| Pruebas: 258 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 
@@ -46,7 +47,7 @@ recursos.
 scripts\run_three.ps1
 ```
 
-Arranca Alfa (puerto 8101), Beta (8102) y Gamma (8103), cada una con su
+Arranca MUR-01 (puerto 8101), MUR-02 (8102) y MUR-03 (8103), cada una con su
 propio `data-nodeXXXX` (identidad, SQLite, logs y secretos aislados).
 La guía paso a paso de la demo está en [docs/THREE_MUR_GUIDE.md](docs/THREE_MUR_GUIDE.md).
 
@@ -54,8 +55,8 @@ La guía paso a paso de la demo está en [docs/THREE_MUR_GUIDE.md](docs/THREE_MU
 
 ```bash
 docker compose up --build
-# Alfa: http://127.0.0.1:8101 · Beta: http://127.0.0.1:8102 · Gamma: http://127.0.0.1:8103
-# Token de cada nodo: docker exec mur-alfa cat /data/api_token
+# MUR-01: http://127.0.0.1:8101 · MUR-02: http://127.0.0.1:8102 · MUR-03: http://127.0.0.1:8103
+# Token de cada nodo: docker exec mur-01 cat /data/api_token  (mur-02, mur-03)
 ```
 
 ### Un solo nodo (desarrollo)
@@ -63,7 +64,7 @@ docker compose up --build
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
-.venv\Scripts\python -m mur_node --data-dir .\data-node1 --port 8101 --name Alfa --capabilities summarization
+.venv\Scripts\python -m mur_node --data-dir .\data-node1 --port 8101 --name MUR-01 --capabilities summarization
 ```
 
 El token de la API REST se genera en el primer arranque
@@ -72,7 +73,7 @@ El token de la API REST se genera en el primer arranque
 ### Pruebas
 
 ```powershell
-scripts\test_all.ps1        # 165 pruebas: unit, integración, seguridad, e2e
+scripts\test_all.ps1        # 258 pruebas: unit, integración, seguridad, e2e
 # o manualmente:
 .venv\Scripts\python -m pytest -q
 ```
@@ -129,10 +130,10 @@ mur/
 │   ├── docker/        # Dockerfile del nodo (PWA incluida)
 │   └── signaling/     # servicio de señalización OPCIONAL (experimental)
 ├── tests/
-│   ├── unit/          # 127 pruebas unitarias
-│   ├── integration/   # 15 pruebas (nodo completo + dos nodos reales)
-│   ├── security/      # 25 pruebas (suplantación, secretos, abuso)
-│   └── e2e/           # 2 pruebas (tres instancias independientes)
+│   ├── unit/          # 208 pruebas unitarias
+│   ├── integration/   # 27 pruebas (nodo completo, dos nodos reales, mDNS real)
+│   ├── security/      # 21 pruebas (suplantación, secretos, abuso)
+│   └── e2e/           # 2 pruebas (tres procesos nodo independientes MUR-01..03)
 ├── docs/              # arquitectura, seguridad, manuales, ADRs, limitaciones
 ├── scripts/           # run_three (ps1/sh), test_all, export_schemas
 ├── docker-compose.yml # demo de tres instancias
@@ -213,5 +214,3 @@ npx cap sync
 ```powershell
 .\scripts\test-android.ps1
 ```
-
-## Estructura del repositorio

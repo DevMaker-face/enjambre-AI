@@ -13,7 +13,8 @@ aceptación, pero sí acota el alcance de la demo.
 | Secretos en disco con 0600 (sin cifrado en reposo con master-key) | Un atacante con acceso al usuario del sistema lee `secrets.json`/`keys.json` | Cifrado en reposo con passphrase/master-key; integración con keyring del SO |
 | TLS opcional (demo en red local/bridge) | Metadatos (quién habla con quién, cuándo) visibles en la red local | wss:// con certificados en despliegues remotos; el contenido ya es AEAD E2E |
 | API local con token único (sin usuarios ni roles) | Un token compartido da acceso total a esa instancia | Multi-usuario con roles y tokens por dispositivo |
-| mDNS depende de multicast LAN | No funciona en Docker bridge ni LANs con multicast bloqueado (por eso la demo usa invitaciones) | mDNS sobre WAN es fuera de alcance; descubrimiento vía directorio opcional |
+| mDNS depende de multicast LAN | No funciona en Docker bridge ni LANs con multicast bloqueado (por eso la demo usa invitaciones). En Windows funciona lanzando zeroconf en su propio hilo/loop (sin bloquear el loop asyncio del nodo) | mDNS sobre WAN es fuera de alcance; descubrimiento vía directorio opcional |
+| Anuncios mDNS sin firma | Un par en la LAN puede anunciar una identidad nueva; no puede suplantar una ya registrada con otra clave (cross-check de huella/clave) | Firmar el anuncio o usar presentaciones firmadas como mecanismo por defecto |
 
 ## 2. Conectividad y descentralización
 
@@ -37,7 +38,7 @@ aceptación, pero sí acota el alcance de la demo.
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
-| Demo y pruebas usan el simulador determinista `sim-local` | No valida latencias/costos/calidad de modelos reales | Validación de integración con claves API (opt-in, documentada) |
+| Demo y pruebas usan el simulador determinista `sim-local` | No valida latencias/costos/calidad de modelos reales | Adaptadores OpenAI/Anthropic/Gemini/Ollama con ruta HTTP real validada contra stub local; la prueba contra endpoints oficiales es opt-in con clave del operador |
 | Planificación por subtareas explícitas (LLM opcional) | La descomposición automática de objetivos depende de la calidad del plan LLM | Planificador LLM con verificación y fallback (esqueleto ya previsto en GoalInterpreter) |
 | Validación cruzada entre MURs no es un flujo de UI dedicado | Existe como tipo de tarea (`kind=validate`) y protocolo genérico | Flujo dedicado de re-validación con cuotas y reputación |
 | Aprendizaje operativo limitado (recuperar/reutilizar/evaluar) | No hay métricas de confianza entre pares ni reputación | Sistemas de reputación sobre experiencias verificables |
@@ -47,8 +48,8 @@ aceptación, pero sí acota el alcance de la demo.
 
 | Limitación | Impacto | Camino de mejora |
 |------------|---------|------------------|
-| PWA sin notificaciones push ni background | La UI necesita estar abierta para ver actividad en vivo (polling) | Web Push + service worker con sync; Capacitor para plugins nativos |
-| Sin envoltura nativa (APK) incluida | Instalación vía "añadir a pantalla de inicio" | Envoltura Capacitor (estructura ya preparada, sin código cambios) |
+| PWA sin notificaciones push ni background | La UI necesita estar abierta para ver actividad en vivo (polling) | Web Push + service worker con sync |
+| APK Android generado manualmente (Capacitor), sin publicación en tienda | La instalación requiere `adb install` del APK debug | Pipeline de firma/release y distribución |
 | Un dispositivo/nodo = una instancia de la app | Ver tres MURs requiere tres ventanas/perfiles | Selector de nodo en la app (multi-endpoint) |
 | Sin avatares ni animaciones (por restricción del MVP) | Identidad visual mínima | Diseño de identidad cuando el producto lo valide |
 | Búsqueda de memoria por tokens (FTS5/LIKE) | Sin semántica/vectorial | Embeddings locales cuando se justifique (la spec lo pospone) |

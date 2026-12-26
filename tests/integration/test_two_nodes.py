@@ -41,9 +41,15 @@ def _free_port() -> int:
 
 
 class RunningNode:
-    def __init__(self, name: str, data_dir: Path, capabilities: list[str]) -> None:
+    def __init__(
+        self,
+        name: str,
+        data_dir: Path,
+        capabilities: list[str],
+        port: int | None = None,
+    ) -> None:
         self.name = name
-        self.port = _free_port()
+        self.port = port if port is not None else _free_port()
         self.config = NodeConfig(
             data_dir=data_dir,
             host="127.0.0.1",
@@ -90,8 +96,8 @@ class RunningNode:
 
 @pytest.fixture
 def two_nodes(tmp_path):
-    node_a = RunningNode("Alfa", tmp_path / "node-a", capabilities=["summarization"])
-    node_b = RunningNode("Beta", tmp_path / "node-b", capabilities=["translation"])
+    node_a = RunningNode("MUR-01", tmp_path / "node-a", capabilities=["summarization"])
+    node_b = RunningNode("MUR-02", tmp_path / "node-b", capabilities=["translation"])
     node_a.start()
     node_b.start()
     try:
@@ -176,7 +182,7 @@ class TestTwoNodes:
             response = await client.post(
                 f"{node_b.base_url}/api/messages",
                 headers=node_b.headers,
-                json={"to": mur_a, "text": "hola desde Beta"},
+                json={"to": mur_a, "text": "hola desde MUR-02"},
             )
             assert response.status_code == 200
             assert response.json()["status"] == "delivered"
@@ -188,7 +194,7 @@ class TestTwoNodes:
                     params={"peer": mur_b},
                 )
                 return any(
-                    m["text"] == "hola desde Beta" for m in response.json()["messages"]
+                    m["text"] == "hola desde MUR-02" for m in response.json()["messages"]
                 )
 
             assert await _wait_for(message_arrived)
@@ -295,7 +301,7 @@ class TestTwoNodes:
         ed_pub = node_a.container.identity.ed25519_public_b64
         # detener y reiniciar el nodo A con el mismo data_dir
         node_a.stop()
-        restarted = RunningNode("Alfa", tmp_path / "node-a", capabilities=["summarization"])
+        restarted = RunningNode("MUR-01", tmp_path / "node-a", capabilities=["summarization"])
         restarted.start()
         try:
             assert restarted.container.mur_id == mur_id
@@ -309,3 +315,100 @@ class TestTwoNodes:
                 assert response.json()["mur_id"] == mur_id
         finally:
             restarted.stop()
+
+    async def test_reconnects_after_peer_restart_same_endpoint(self, two_nodes):
+        """Recuperación de conexión: B cae y vuelve en el mismo endpoint/datos.
+
+        A (lado que queda vivo) detecta la caída, la reconexión automática
+        rehace el handshake criptográfico con el B reiniciado y la mensajería
+        vuelve a funcionar sin intervención manual.
+        """
+        node_a, node_b = two_nodes
+        mur_a = node_a.container.mur_id
+        mur_b = node_b.container.mur_id
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.put(
+                f"{node_a.base_url}/api/governance/policy",
+                headers=node_a.headers,
+                json={"changes": {"auto_accept_connections": True}},
+            )
+            assert response.status_code == 200
+            response = await client.post(
+                f"{node_a.base_url}/api/social/invitations",
+                headers=node_a.headers,
+                json={
+                    "endpoint": f"ws://127.0.0.1:{node_a.port}/ws/node",
+                    "expires_in_hours": 1,
+                },
+            )
+            assert response.status_code == 200
+            code = response.json()["code"]
+            response = await client.post(
+                f"{node_b.base_url}/api/social/connections/join",
+                headers=node_b.headers,
+                json={"code": code},
+            )
+            assert response.status_code == 200
+
+            async def state_of(node: RunningNode, peer: str) -> str | None:
+                response = await client.get(
+                    f"{node.base_url}/api/social/relationships", headers=node.headers
+                )
+                for rel in response.json()["relationships"]:
+                    if rel["peer_mur_id"] == peer:
+                        return rel["state"]
+                return None
+
+            async def a_connected() -> bool:
+                return await state_of(node_a, mur_b) == "CONNECTED"
+
+            async def b_connected() -> bool:
+                return await state_of(node_b, mur_a) == "CONNECTED"
+
+            assert await _wait_for(a_connected)
+            assert await _wait_for(b_connected)
+
+        # Caída de B (mismo puerto y data_dir para el reinicio)
+        b_port = node_b.port
+        b_data_dir = node_b.config.data_dir
+        node_b.stop()
+        time.sleep(1.0)
+
+        restarted_b = RunningNode(
+            "MUR-02", b_data_dir, capabilities=["translation"], port=b_port
+        )
+        restarted_b.start()
+        try:
+            def reconnected() -> bool:
+                return any(
+                    c["peer_mur_id"] == mur_b and c["state"] == "established"
+                    for c in node_a.container.transport.connections_status()
+                )
+
+            assert await _wait_for(reconnected, timeout=30), (
+                "A no reconectó con B tras el reinicio"
+            )
+
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    f"{restarted_b.base_url}/api/messages",
+                    headers=restarted_b.headers,
+                    json={"to": mur_a, "text": "de vuelta tras reinicio"},
+                )
+                assert response.status_code == 200
+                assert response.json()["status"] == "delivered"
+
+                async def message_arrived() -> bool:
+                    response = await client.get(
+                        f"{node_a.base_url}/api/messages",
+                        headers=node_a.headers,
+                        params={"peer": mur_b},
+                    )
+                    return any(
+                        m["text"] == "de vuelta tras reinicio"
+                        for m in response.json()["messages"]
+                    )
+
+                assert await _wait_for(message_arrived, timeout=15)
+        finally:
+            restarted_b.stop()

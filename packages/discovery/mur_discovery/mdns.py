@@ -35,6 +35,7 @@ class DiscoveredPeer:
     endpoint: str
     fingerprint: str
     protocol_version: str
+    public_key: str = ""  # Ed25519 en base64 (propiedad TXT 'ik')
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +44,7 @@ class DiscoveredPeer:
             "endpoint": self.endpoint,
             "fingerprint": self.fingerprint,
             "protocol_version": self.protocol_version,
+            "public_key": self.public_key,
             "mechanism": "mdns",
         }
 
@@ -60,12 +62,20 @@ def local_ip() -> str:
 
 
 def build_properties(mur_id: str, name: str, public_key_raw: bytes) -> dict[str, str]:
-    """Propiedades TXT del anuncio (mínimas y acotadas)."""
+    """Propiedades TXT del anuncio (mínimas y acotadas).
+
+    ``ik`` permite al descubridor registrar la clave pública del par y
+    comprobar que la huella ``fp`` le corresponde; el anuncio LAN sigue
+    siendo TOFU (no autentica por sí solo).
+    """
+    import base64
+
     return {
         "v": PROTOCOL_VERSION,
         "mid": mur_id,
         "fp": fingerprint(public_key_raw.hex(), 16),
         "name": name[:63],
+        "ik": base64.b64encode(public_key_raw).decode("ascii"),
     }
 
 
@@ -87,9 +97,10 @@ def parse_properties(
     return DiscoveredPeer(
         mur_id=mur_id,
         name=decoded.get("name", ""),
-        endpoint=f"ws://{host}:{port}/ws",
+        endpoint=f"ws://{host}:{port}/ws/node",
         fingerprint=fp,
         protocol_version=decoded.get("v", PROTOCOL_VERSION),
+        public_key=decoded.get("ik", ""),
     )
 
 
@@ -123,7 +134,10 @@ class MdnsAnnouncer:
             from zeroconf import ServiceInfo, Zeroconf
 
             ip = host_ip or local_ip()
-            self._zeroconf = Zeroconf()
+            # use_asyncio=False: zeroconf usa su propio loop en un hilo.
+            # Con el loop del nodo (que ya está corriendo) el registro
+            # síncrono bloquearía ese loop (EventLoopBlocked).
+            self._zeroconf = Zeroconf(use_asyncio=False)
             self._info = ServiceInfo(
                 type_=SERVICE_TYPE,
                 name=f"{self._mur_id}.{SERVICE_TYPE}",
@@ -179,7 +193,7 @@ class MdnsBrowser:
         try:
             from zeroconf import ServiceBrowser, Zeroconf
 
-            self._zeroconf = Zeroconf()
+            self._zeroconf = Zeroconf(use_asyncio=False)
             self._browser = ServiceBrowser(
                 self._zeroconf, SERVICE_TYPE, handlers=[self._on_state_change]
             )

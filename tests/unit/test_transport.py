@@ -367,3 +367,78 @@ class TestSessionLifecycle:
         await transport_a.shutdown()
         await transport_b.shutdown()
         listener.cancel()
+
+
+class TestReconnectionBackoff:
+    async def _transport(self, tmp_path, **cfg):
+        store = IdentityStore(tmp_path / "r")
+        identity = store.load_or_create(name="R")
+        return MurTransport(
+            keys=identity.keys,
+            mur_id=identity.mur_id,
+            config=_fast_config(
+                reconnect_backoff_base=0.01, max_reconnect_backoff=0.05, **cfg
+            ),
+            get_peer_endpoint=lambda mid: "ws://peer/ws/node",
+        )
+
+    async def test_reconnect_loop_retries_with_backoff_until_success(self, tmp_path):
+        transport = await self._transport(tmp_path)
+        calls: list[str] = []
+
+        async def flaky(peer_mur_id, endpoint=None):
+            calls.append(peer_mur_id)
+            if len(calls) < 3:
+                raise ConnectionRefusedError("par caído")
+            return object()
+
+        transport.ensure_connection = flaky  # type: ignore[method-assign]
+        transport._maybe_schedule_reconnect("mur_peer")
+
+        async def finished() -> bool:
+            return "mur_peer" not in transport._reconnect_tasks and len(calls) >= 3
+
+        deadline = asyncio.get_event_loop().time() + 5
+        while asyncio.get_event_loop().time() < deadline and not await finished():
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        assert calls == ["mur_peer", "mur_peer", "mur_peer"]
+        assert "mur_peer" not in transport._reconnect_tasks
+        assert transport._reconnect_attempts["mur_peer"] == 3
+        await transport.shutdown()
+
+    async def test_blocked_peer_is_never_scheduled_for_reconnect(self, tmp_path):
+        store = IdentityStore(tmp_path / "r")
+        identity = store.load_or_create(name="R")
+        transport = MurTransport(
+            keys=identity.keys,
+            mur_id=identity.mur_id,
+            config=_fast_config(),
+            get_peer_endpoint=lambda mid: "ws://peer/ws/node",
+            allow_reconnect=lambda mid: False,
+        )
+        transport._maybe_schedule_reconnect("mur_bloqueado")
+        assert "mur_bloqueado" not in transport._reconnect_tasks
+        await transport.shutdown()
+
+    async def test_local_close_cancels_reconnect_and_prevents_new_ones(self, tmp_path):
+        store = IdentityStore(tmp_path / "r")
+        identity = store.load_or_create(name="R")
+        transport = MurTransport(
+            keys=identity.keys,
+            mur_id=identity.mur_id,
+            config=_fast_config(
+                reconnect_backoff_base=30.0, max_reconnect_backoff=60.0
+            ),
+            get_peer_endpoint=lambda mid: "ws://peer/ws/node",
+            connector=lambda uri, timeout: asyncio.sleep(0, result=None),
+        )
+        transport._maybe_schedule_reconnect("mur_peer")
+        task = transport._reconnect_tasks["mur_peer"]
+        await transport.close_peer("mur_peer", "cierre local")
+        await asyncio.sleep(0.05)
+        assert task.cancelled() or task.done()
+        assert "mur_peer" not in transport._reconnect_tasks
+        transport._maybe_schedule_reconnect("mur_peer")
+        assert "mur_peer" not in transport._reconnect_tasks
+        await transport.shutdown()

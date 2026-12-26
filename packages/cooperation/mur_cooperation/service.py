@@ -49,7 +49,7 @@ from mur_cooperation.models import (
     CollabSession,
 )
 from mur_providers.adapters import estimate_units
-from mur_social.models import STATE_BLOCKED
+from mur_social.models import STATE_BLOCKED, STATE_CONNECTED
 from mur_transport.messages import (
     CollabRequestPayload,
     CollabResponsePayload,
@@ -198,6 +198,15 @@ class CooperationService:
         relationship = self._social.get(peer_mur_id)
         if relationship and relationship.state == STATE_BLOCKED:
             raise PeerBlocked(f"{peer_mur_id} está bloqueado")
+        # Autorización: solo un par con relación CONNECTED puede delegar
+        # tareas en este MUR (un desconocido o un pretendiente pendiente
+        # no está autorizado aunque la auto-aceptación esté activada).
+        if relationship is None or relationship.state != STATE_CONNECTED:
+            state = relationship.state if relationship else "SIN_RELACION"
+            return (
+                "reject",
+                f"el emisor {peer_mur_id} no está autorizado: relación {state}, se requiere CONNECTED",
+            )
 
         # Ciclos y profundidad (según política del MUR).
         path = list(payload.get("path", []))

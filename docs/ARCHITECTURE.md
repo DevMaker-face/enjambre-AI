@@ -132,7 +132,22 @@ registra incidente.
 - El motor de tareas reencola `RUNNING` (si la fecha límite no venció),
   marca `EXPIRED` las caducadas y **nunca reprocesa `COMPLETED`**
   (resultado grabado; idempotencia por estado).
-- Las sesiones se restablecen bajo demanda (entrega con reconexión).
+- Las sesiones se restablecen automáticamente: al caer una conexión, el
+  nodo reintenta con backoff exponencial (`reconnect_backoff_base` ×
+  2^(intento-1), tope `max_reconnect_backoff`) salvo que el par esté
+  bloqueado o se haya cerrado localmente; al volver el par en el mismo
+  endpoint se rehace el handshake MUR-HS-V1 con cross-check de clave.
+  Si no hay reconexión, la entrega siguiente vuelve a dialar bajo demanda.
+
+## 3.6 Autorización de tráfico entrante
+
+- Mensajes, conocimiento (compartir/consultar/responder) y solicitudes de
+  colaboración solo se aceptan de pares con relación `CONNECTED`.
+- Los pares `BLOCKED` se rechazan siempre con incidente; los desconocidos
+  o pendientes se descartan con incidente (`_on_message`,
+  `_on_knowledge_*`, `_evaluate_request`).
+- Compartir conocimiento exige además permiso `share` en el ítem y
+  decisión favorable de gobernanza (`share_data`).
 
 ## 4. Persistencia
 
@@ -156,8 +171,12 @@ lógica de seguridad crítica vive exclusivamente en el backend.
 
 ## 6. Infraestructura auxiliar
 
-- **mDNS** (LAN): anuncios mínimos (mur_id, huella de clave, endpoint,
-  versión). Best-effort; el nodo funciona sin él.
+- **mDNS** (LAN): anuncios mínimos (`mur_id`, huella, endpoint
+  `/ws/node`, versión y clave pública Ed25519 en `ik`). El descubridor
+  verifica que la huella corresponde a la clave antes de registrar al par
+  como `DISCOVERED` (nunca conecta automáticamente). Best-effort: zeroconf
+  corre en su propio hilo/loop, de modo que el nodo no se bloquea y
+  funciona sin mDNS.
 - **Señalización** (`infrastructure/signaling`): OPCIONAL y
   experimental; reenvía frames sin interpretarlos ni almacenarlos. Fuera
   del alcance del MVP (ver docs/SECURITY.md § Conectividad remota).

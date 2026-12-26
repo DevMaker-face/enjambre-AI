@@ -1,7 +1,7 @@
 # ============================================================
 # MUR — demo de tres instancias independientes (Windows)
 #
-# Crea el entorno si falta, arranca Alfa/Beta/Gamma en ventanas
+# Crea el entorno si falta, arranca MUR-01/MUR-02/MUR-03 en ventanas
 # separadas y muestra sus endpoints. Cada instancia tiene su propio
 # data-dir (identidad, SQLite, logs y secretos) completamente aislado.
 # ============================================================
@@ -18,9 +18,9 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 $py = Join-Path $root ".venv\Scripts\python.exe"
 
 $nodes = @(
-    @{ Name = "Alfa";  Port = 8101; Caps = "summarization" },
-    @{ Name = "Beta";  Port = 8102; Caps = "translation" },
-    @{ Name = "Gamma"; Port = 8103; Caps = "review" }
+    @{ Name = "MUR-01"; Port = 8101; Caps = "summarization" },
+    @{ Name = "MUR-02"; Port = 8102; Caps = "translation" },
+    @{ Name = "MUR-03"; Port = 8103; Caps = "review" }
 )
 
 foreach ($n in $nodes) {

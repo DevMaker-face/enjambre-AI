@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from mur_kernel.errors import NotFound
+from mur_kernel.errors import Conflict, NotFound
 from mur_node.container import NodeContainer
 from mur_transport import MessageType
 
@@ -174,6 +174,11 @@ async def share_knowledge(request: Request, knowledge_id: str, payload: Knowledg
     item = container.knowledge.get(knowledge_id)
     payload_dict = container.knowledge.share_payload(item)
     container.social.assert_not_blocked(payload.peer_mur_id)
+    target = container.social.get(payload.peer_mur_id)
+    if target is None or target.state != "CONNECTED":
+        raise Conflict(
+            f"no se comparte con {payload.peer_mur_id}: se requiere una relación CONNECTED"
+        )
     decision = container.gov.check("share_data", {"privacy": "SHARED"})
     if not decision.allowed:
         from mur_kernel.errors import GovernanceDenied

@@ -88,6 +88,7 @@ class TransportConfig:
     dedup_ttl: float = 600.0
     max_reconnect_backoff: float = 60.0
     dedup_max_entries: int = 5000
+    reconnect_backoff_base: float = 2.0
 
 
 @dataclass
@@ -139,10 +140,20 @@ class _WebsocketsAdapter:
         self._ws = ws
 
     async def send_text(self, data: str) -> None:
-        await self._ws.send(data)
+        from websockets.exceptions import ConnectionClosed
+
+        try:
+            await self._ws.send(data)
+        except ConnectionClosed as exc:
+            raise ConnectionError("websocket cerrado") from exc
 
     async def receive_text(self) -> str:
-        message = await self._ws.recv()
+        from websockets.exceptions import ConnectionClosed
+
+        try:
+            message = await self._ws.recv()
+        except ConnectionClosed as exc:
+            raise ConnectionError("websocket cerrado") from exc
         if not isinstance(message, str):
             raise ConnectionError("frame binario no soportado por el protocolo MUR")
         return message
@@ -728,7 +739,8 @@ class MurTransport:
                 self._reconnect_attempts[peer_mur_id] = attempt
                 backoff = min(
                     self._cfg.max_reconnect_backoff,
-                    (2.0**attempt) + random.uniform(0, 1.0),
+                    self._cfg.reconnect_backoff_base * (2 ** (attempt - 1))
+                    + random.uniform(0, 1.0),
                 )
                 await asyncio.sleep(backoff)
                 if self._shutdown or self._established_conn(peer_mur_id) is not None:

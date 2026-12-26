@@ -59,6 +59,9 @@ S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
 | Invitaciones falsas/tampered | firma Ed25519 del payload canónico + caducidad + revocación |
 | Auto-conexión no autorizada | aceptación solo con política explícita + invitación válida, o decisión del usuario |
 | Pares bloqueados | bloqueo prevalece: rechaza conexiones, colaboraciones y descarta mensajería entrante con incidente |
+| Pares desconocidos o no conectados | mensajes, conocimiento y colaboraciones solo se aceptan de relaciones `CONNECTED`; el resto se descarta con incidente |
+| Anuncio mDNS manipulado | el anuncio incluye la clave pública Ed25519 (`ik`); si la huella `fp` no corresponde a la clave o la clave es inválida, el par no se registra y se emite incidente `mdns_fingerprint_mismatch` |
+| Suplantación de identidad en handshake | firmas Ed25519 + cross-check con claves registradas |
 | Abuso de solicitudes | rate limit por par (token bucket 60/min por defecto) + strikes que cierran la conexión |
 | Mensajes oversized | límite de tamaño por política (256 KiB por defecto) en frame y envelope |
 | Ejecución remota arbitraria | prohibida en gobernanza (regla dura); solo herramientas locales en lista blanca |
@@ -79,8 +82,12 @@ S → C: hs2 {cid, mid, ik, ak, ts, hs1_hash, sig_S}
   acepta porque la invitación/anuncio llegó por un canal fuera de banda.
   El fingerprint del perfil permite verificación humana; no hay CA ni
   web-of-trust en el MVP.
-- **mDNS es información, no identidad**: los anuncios LAN llevan la
-  huella de la clave pública (TOFU); no autentican por sí solos.
+- **mDNS es información, no identidad**: los anuncios LAN no van firmados.
+  Llevan `mur_id`, huella y clave pública Ed25519 (`ik`); el nodo comprueba
+  que la huella corresponde a la clave antes de registrar al par, pero el
+  canal sigue siendo TOFU: un atacante en la LAN podría anunciar una
+  identidad nueva o suplantar un `mur_id` aún no conocido (no uno ya
+  registrado con otra clave: el cross-check lo detecta).
 - **API local en loopback asume máquina confiable**: el token protege
   contra otros procesos/usuarios; no hay multi-usuario ni roles en el MVP.
 - **SQLite un solo escritor**: la concurrencia se maneja con WAL y
@@ -129,10 +136,22 @@ la política de gobernanza.
 
 - `tests/unit/test_security.py`: firmas, AEAD, sesiones, handshake,
   suplantación, transcript binding, secretos.
+- `tests/unit/test_discovery.py`: propiedades TXT del anuncio mDNS
+  (incluye clave pública y huella coherente, endpoint `/ws/node`),
+  registro como `DISCOVERED` sin conexión automática, rechazo con
+  incidente de anuncios con huella o clave manipuladas.
+- `tests/integration/test_discovery_mdns.py`: anuncio y escucha mDNS
+  reales en la LAN (best-effort; se omite si no hay multicast).
 - `tests/security/`: ataques a nivel de nodo (tokens, invitaciones
   tampered/caducadas, fuga de secretos en logs/DB/UI, exportación
   cifrada, endurecimiento anti-suplantación en handlers).
 - `tests/integration/test_two_nodes.py`: bloqueo prevalece sobre
-  mensajería; relaciones solo por invitación aceptada.
+  mensajería; relaciones solo por invitación aceptada; reconciliación
+  automática tras caída del par en el mismo endpoint.
+- `tests/unit/test_providers_real_http.py`: adaptadores HTTP reales
+  (OpenAI, Anthropic, Gemini, Ollama) contra un stub local: cabeceras de
+  autenticación, cuerpo, y clasificación de errores (auth, rate_limit,
+  server, network, invalid, timeout); la clave nunca aparece en la
+  configuración persistida.
 - Prueba automática de que el export de identidad no contiene claves en
   claro ni la passphrase.

@@ -28,6 +28,8 @@ class ProviderCreate(BaseModel):
     priority: int = 100
     privacy_tier: str = "cloud"
     enabled: bool = True
+    timeout_seconds: float | None = None
+    extra: dict[str, Any] | None = None
 
 
 class ProviderUpdate(BaseModel):
@@ -38,6 +40,8 @@ class ProviderUpdate(BaseModel):
     priority: int | None = None
     privacy_tier: str | None = None
     enabled: bool | None = None
+    timeout_seconds: float | None = None
+    extra: dict[str, Any] | None = None
 
 
 class ProviderTest(BaseModel):

@@ -39,7 +39,7 @@ try {
     Write-Host ""
     Write-Host "Pasos para solucionar:"
     Write-Host "  1. Inicia el nodo MUR con: .\..\..\scripts\run_three.ps1"
-    Write-Host "     O manualmente: python -m mur_node --host 0.0.0.0 --port 8101 --name Alfa --capabilities summarization --no-mdns"
+    Write-Host "     O manualmente: python -m mur_node --host 0.0.0.0 --port 8101 --name MUR-01 --capabilities summarization --no-mdns"
     Write-Host "  2. Asegúrate de que el firewall permita conexiones al puerto $port"
     Write-Host "  3. Vuelve a ejecutar este script"
 }

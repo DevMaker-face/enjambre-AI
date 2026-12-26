@@ -115,9 +115,9 @@ def _wait_for(predicate, timeout=60.0, interval=0.3) -> bool:
 @pytest.fixture(scope="module")
 def three_nodes(tmp_path_factory):
     base_dir = tmp_path_factory.mktemp("nodes")
-    node_a = NodeProc("Alfa", base_dir, ["summarization"])
-    node_b = NodeProc("Beta", base_dir, ["translation"])
-    node_c = NodeProc("Gamma", base_dir, ["review"])
+    node_a = NodeProc("MUR-01", base_dir, ["summarization"])
+    node_b = NodeProc("MUR-02", base_dir, ["translation"])
+    node_c = NodeProc("MUR-03", base_dir, ["review"])
     nodes = [node_a, node_b, node_c]
     for node in nodes:
         node.start()

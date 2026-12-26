@@ -1,5 +1,6 @@
 # ============================================================
 # MUR — entorno de demostración con TRES instancias independientes
+# (MUR-01, MUR-02 y MUR-03)
 #
 # Cada nodo tiene su propio contenedor, volumen (identidad, base
 # de datos, memoria y secretos) y puerto. La PWA se sirve desde cada
@@ -10,60 +11,60 @@
 # (guía paso a paso en docs/THREE_MUR_GUIDE.md).
 #
 #     docker compose up --build
-#     # Alfa: http://127.0.0.1:8101  (token: docker exec mur-alfa cat /data/api_token)
-#     # Beta: http://127.0.0.1:8102
-#     # Gamma: http://127.0.0.1:8103
+#     # MUR-01: http://127.0.0.1:8101  (token: docker exec mur-01 cat /data/api_token)
+#     # MUR-02: http://127.0.0.1:8102
+#     # MUR-03: http://127.0.0.1:8103
 # ============================================================
 services:
-  mur-alfa:
+  mur-01:
     build:
       context: .
       dockerfile: infrastructure/docker/Dockerfile.node
-    container_name: mur-alfa
+    container_name: mur-01
     environment:
       MUR_DATA_DIR: /data
-      MUR_NAME: Alfa
+      MUR_NAME: MUR-01
       MUR_CAPABILITIES: summarization
       MUR_MDNS_ENABLED: "false"
     ports:
       - "8101:8101"
     volumes:
-      - mur-alfa-data:/data
+      - mur-01-data:/data
     restart: unless-stopped
 
-  mur-beta:
+  mur-02:
     build:
       context: .
       dockerfile: infrastructure/docker/Dockerfile.node
-    container_name: mur-beta
+    container_name: mur-02
     environment:
       MUR_DATA_DIR: /data
-      MUR_NAME: Beta
+      MUR_NAME: MUR-02
       MUR_CAPABILITIES: translation
       MUR_MDNS_ENABLED: "false"
     ports:
       - "8102:8101"
     volumes:
-      - mur-beta-data:/data
+      - mur-02-data:/data
     restart: unless-stopped
 
-  mur-gamma:
+  mur-03:
     build:
       context: .
       dockerfile: infrastructure/docker/Dockerfile.node
-    container_name: mur-gamma
+    container_name: mur-03
     environment:
       MUR_DATA_DIR: /data
-      MUR_NAME: Gamma
+      MUR_NAME: MUR-03
       MUR_CAPABILITIES: review
       MUR_MDNS_ENABLED: "false"
     ports:
       - "8103:8101"
     volumes:
-      - mur-gamma-data:/data
+      - mur-03-data:/data
     restart: unless-stopped
 
 volumes:
-  mur-alfa-data:
-  mur-beta-data:
-  mur-gamma-data:
+  mur-01-data:
+  mur-02-data:
+  mur-03-data:

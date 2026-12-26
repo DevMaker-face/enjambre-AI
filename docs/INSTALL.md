@@ -21,20 +21,20 @@ python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
 
 # 3. Verificar
-.venv\Scripts\python -m pytest -q        # 165 pruebas
+.venv\Scripts\python -m pytest -q        # 258 pruebas
 ```
 
 ### Arranque de un nodo
 
 ```powershell
-.venv\Scripts\python -m mur_node --data-dir .\data-node1 --port 8101 --name Alfa --capabilities summarization
+.venv\Scripts\python -m mur_node --data-dir .\data-node1 --port 8101 --name MUR-01 --capabilities summarization
 ```
 
 Salida esperada:
 
 ```
 ==============================================================
-  MUR — Alfa (mur_xxxxxxxxxxxxxxxxxxxxxxxx)
+  MUR — MUR-01 (mur_xxxxxxxxxxxxxxxxxxxxxxxx)
   API REST local : http://127.0.0.1:8101/api
   WebSocket nodo : ws://127.0.0.1:8101/ws/node
   Token API      : <token>
@@ -68,8 +68,8 @@ Ver `.env.example`. Las más usadas:
 docker compose up --build
 ```
 
-- Alfa: http://127.0.0.1:8101 · Beta: http://127.0.0.1:8102 · Gamma: http://127.0.0.1:8103
-- Token de cada nodo: `docker exec mur-alfa cat /data/api_token`
+- MUR-01: http://127.0.0.1:8101 · MUR-02: http://127.0.0.1:8102 · MUR-03: http://127.0.0.1:8103
+- Token de cada nodo: `docker exec mur-01 cat /data/api_token` (`mur-02`, `mur-03`)
 - Cada nodo sirve su propia PWA en su puerto.
 - mDNS está desactivado en compose (las redes bridge de Docker no
   tienen multicast): el descubrimiento entre nodos se hace con

@@ -65,6 +65,23 @@ def estimate_units(prompt: str, model_cost: float = 1.0) -> int:
     return max(1, math.ceil(len(prompt) / 4000) * max(1, int(model_cost)))
 
 
+def describe_network_error(exc: Exception) -> str:
+    """Texto legible; algunas excepciones httpx (timeouts) no traen mensaje."""
+    detail = str(exc).strip()
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
+# Endpoint oficial por defecto de cada proveedor cloud: si el operador no
+# indica ``base_url``, basta con configurar la clave API (o su variable de
+# entorno) para usar el proveedor.
+DEFAULT_BASE_URLS: dict[str, str] = {
+    TYPE_OPENAI: "https://api.openai.com/v1",
+    TYPE_ANTHROPIC: "https://api.anthropic.com",
+    TYPE_GEMINI: "https://generativelanguage.googleapis.com",
+    TYPE_OLLAMA: "http://127.0.0.1:11434",
+}
+
+
 class ProviderAdapter(ABC):
     """Contrato común de proveedor."""
 
@@ -100,6 +117,23 @@ class ProviderAdapter(ABC):
             or ""
         )
 
+    def base_url(self) -> str:
+        """URL base efectiva: la configurada o el endpoint oficial del tipo."""
+        return str(
+            self._config.get("base_url")
+            or DEFAULT_BASE_URLS.get(self.type_name, "")
+        )
+
+    def request_timeout(self) -> float:
+        """Tiempo máximo por petición HTTP (configurable en ``extra``)."""
+        extra = self._config.get("extra") or {}
+        raw = self._config.get("timeout_seconds", extra.get("timeout_seconds", 60.0))
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 60.0
+        return max(1.0, min(value, 600.0))
+
     def has_key(self) -> bool:
         return bool(self.api_key())
 
@@ -108,9 +142,9 @@ class ProviderAdapter(ABC):
         if not self._config.get("enabled", True):
             return False
         if self.type_name in (TYPE_OPENAI, TYPE_ANTHROPIC, TYPE_GEMINI):
-            return bool(self._config.get("base_url")) and self.has_key()
+            return bool(self.base_url()) and self.has_key()
         if self.type_name == TYPE_OLLAMA:
-            return bool(self._config.get("base_url", "http://127.0.0.1:11434"))
+            return bool(self.base_url())
         if self.type_name == TYPE_SIMULATOR:
             return True
         return False
@@ -124,7 +158,8 @@ class ProviderAdapter(ABC):
             "available": self.available(),
             "privacy_tier": self.privacy_tier,
             "priority": self.priority,
-            "base_url": self._config.get("base_url", ""),
+            "base_url": self.base_url(),
+            "timeout_seconds": self.request_timeout(),
             "api_key": mask_secret(key) if key else "",
             "models": [m.get("id", "") for m in self.models],
         }
@@ -137,7 +172,7 @@ class ProviderAdapter(ABC):
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=60.0)
+            self._client = httpx.AsyncClient(timeout=self.request_timeout())
         return self._client
 
     async def close(self) -> None:
@@ -202,7 +237,7 @@ class OpenAIAdapter(ProviderAdapter):
         started = time.monotonic()
         try:
             response = await self._http().post(
-                f"{self._config['base_url'].rstrip('/')}/chat/completions",
+                f"{self.base_url().rstrip('/')}/chat/completions",
                 json=payload,
                 headers={"Authorization": f"Bearer {self.api_key()}"},
             )
@@ -237,7 +272,7 @@ class OpenAIAdapter(ProviderAdapter):
     def _network_error(self, exc: Exception, model: str, started: float) -> CompletionResponse:
         return CompletionResponse(
             ok=False,
-            error=f"error de red: {exc}",
+            error=f"error de red: {describe_network_error(exc)}",
             error_kind="network",
             provider=self.name,
             model=model,
@@ -263,7 +298,7 @@ class AnthropicAdapter(ProviderAdapter):
         started = time.monotonic()
         try:
             response = await self._http().post(
-                f"{self._config['base_url'].rstrip('/')}/v1/messages",
+                f"{self.base_url().rstrip('/')}/v1/messages",
                 json=payload,
                 headers={
                     "x-api-key": self.api_key(),
@@ -271,11 +306,13 @@ class AnthropicAdapter(ProviderAdapter):
                 },
             )
         except httpx.HTTPError as exc:
-            return CompletionResponse(ok=False, error=f"error de red: {exc}", error_kind="network", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=f"error de red: {describe_network_error(exc)}", error_kind="network", provider=self.name, model=model)
         if response.status_code in (401, 403):
             return CompletionResponse(ok=False, error="autenticación rechazada", error_kind="auth", provider=self.name, model=model)
         if response.status_code == 429:
             return CompletionResponse(ok=False, error="límite de tasa del proveedor", error_kind="rate_limit", provider=self.name, model=model)
+        if response.status_code >= 500:
+            return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
             return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
         data = response.json()
@@ -285,6 +322,8 @@ class AnthropicAdapter(ProviderAdapter):
             )
         except (KeyError, TypeError):
             return CompletionResponse(ok=False, error="respuesta con formato inesperado", error_kind="invalid", provider=self.name, model=model)
+        if not text:
+            return CompletionResponse(ok=False, error="respuesta vacía", error_kind="invalid", provider=self.name, model=model)
         return CompletionResponse(
             ok=True,
             text=text,
@@ -303,7 +342,7 @@ class GeminiAdapter(ProviderAdapter):
         if not model:
             return CompletionResponse(ok=False, error="sin modelo configurado", error_kind="invalid", provider=self.name)
         url = (
-            f"{self._config['base_url'].rstrip('/')}/v1beta/models/"
+            f"{self.base_url().rstrip('/')}/v1beta/models/"
             f"{model}:generateContent"
         )
         payload: dict[str, Any] = {
@@ -323,11 +362,13 @@ class GeminiAdapter(ProviderAdapter):
                 headers={"x-goog-api-key": self.api_key()},
             )
         except httpx.HTTPError as exc:
-            return CompletionResponse(ok=False, error=f"error de red: {exc}", error_kind="network", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=f"error de red: {describe_network_error(exc)}", error_kind="network", provider=self.name, model=model)
         if response.status_code in (401, 403):
             return CompletionResponse(ok=False, error="autenticación rechazada", error_kind="auth", provider=self.name, model=model)
         if response.status_code == 429:
             return CompletionResponse(ok=False, error="límite de tasa del proveedor", error_kind="rate_limit", provider=self.name, model=model)
+        if response.status_code >= 500:
+            return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
             return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
         data = response.json()
@@ -335,6 +376,8 @@ class GeminiAdapter(ProviderAdapter):
             text = data["candidates"][0]["content"]["parts"][0]["text"]
         except (KeyError, IndexError, TypeError):
             return CompletionResponse(ok=False, error="respuesta con formato inesperado", error_kind="invalid", provider=self.name, model=model)
+        if not text:
+            return CompletionResponse(ok=False, error="respuesta vacía", error_kind="invalid", provider=self.name, model=model)
         return CompletionResponse(
             ok=True,
             text=text,
@@ -355,7 +398,7 @@ class OllamaAdapter(ProviderAdapter):
         return PRIVACY_LOCAL
 
     def _base(self) -> str:
-        return str(self._config.get("base_url") or "http://127.0.0.1:11434").rstrip("/")
+        return self.base_url().rstrip("/")
 
     async def complete(self, req: CompletionRequest) -> CompletionResponse:
         model = req.model or (self.models[0].get("id") if self.models else "llama3.2")
@@ -377,7 +420,13 @@ class OllamaAdapter(ProviderAdapter):
                 },
             )
         except httpx.HTTPError as exc:
-            return CompletionResponse(ok=False, error=f"error de red: {exc}", error_kind="network", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=f"error de red: {describe_network_error(exc)}", error_kind="network", provider=self.name, model=model)
+        if response.status_code in (401, 403):
+            return CompletionResponse(ok=False, error="autenticación rechazada", error_kind="auth", provider=self.name, model=model)
+        if response.status_code == 429:
+            return CompletionResponse(ok=False, error="límite de tasa del proveedor", error_kind="rate_limit", provider=self.name, model=model)
+        if response.status_code >= 500:
+            return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
             return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
         data = response.json()

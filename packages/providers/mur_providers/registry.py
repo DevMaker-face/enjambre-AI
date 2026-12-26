@@ -81,6 +81,10 @@ class ProviderRegistry:
             )
             if config.get("extra") is not None:
                 row.extra = dict(config["extra"])
+            if config.get("timeout_seconds") is not None:
+                extra = dict(row.extra or {})
+                extra["timeout_seconds"] = config["timeout_seconds"]
+                row.extra = extra
             row.updated_at = iso(utcnow())
             session.flush()
             result = self._to_dict(row)

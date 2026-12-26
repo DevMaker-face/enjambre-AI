@@ -29,9 +29,9 @@ start_node() {
     sleep 0.4
 }
 
-start_node Alfa  8101 summarization
-start_node Beta  8102 translation
-start_node Gamma 8103 review
+start_node MUR-01 8101 summarization
+start_node MUR-02 8102 translation
+start_node MUR-03 8103 review
 
 echo ""
 echo "Tokens de API: archivo api_token en cada data-dir."

@@ -325,12 +325,30 @@ class NodeContainer:
             log.exception("mDNS no disponible; el nodo continúa sin descubrimiento LAN")
 
     def _on_mdns_discover(self, peer: DiscoveredPeer) -> None:
+        # Si el anuncio trae la clave pública, debe corresponder a la huella
+        # anunciada; si no coincide, el anuncio es inconsistente y se ignora.
+        if peer.public_key and peer.fingerprint:
+            try:
+                computed = fingerprint(b64d(peer.public_key).hex(), 16)
+            except Exception:  # noqa: BLE001 - anuncio corrupto
+                computed = ""
+            if computed != peer.fingerprint:
+                self.obs.incident(
+                    "security",
+                    "warning",
+                    {
+                        "stage": "mdns_fingerprint_mismatch",
+                        "peer": peer.mur_id,
+                        "expected": peer.fingerprint,
+                    },
+                )
+                return
         self._mdns_fingerprints[peer.mur_id] = peer.fingerprint
         profile = {
             "mur_id": peer.mur_id,
             "name": peer.name,
             "endpoint": peer.endpoint,
-            "public_key": "",
+            "public_key": peer.public_key,
             "capabilities": [],
             "mdns_fp": peer.fingerprint,
         }
@@ -503,6 +521,18 @@ class NodeContainer:
                 {"stage": "message_from_blocked_peer", "peer": envelope.from_},
             )
             return
+        # Solo pares con relación CONNECTED comparten mensajes.
+        if relationship is None or relationship.state != "CONNECTED":
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "message_from_unconnected_peer",
+                    "peer": envelope.from_,
+                    "state": relationship.state if relationship else "SIN_RELACION",
+                },
+            )
+            return
         text = str(envelope.payload.get("text", ""))
         self.messages.save(envelope, envelope.from_, "in")
         # Recuerdo social episódico (privado por defecto).
@@ -585,7 +615,21 @@ class NodeContainer:
         except Conflict:
             pass
 
+    def _is_connected(self, peer_mur_id: str) -> bool:
+        relationship = self.social.get(peer_mur_id)
+        return bool(relationship and relationship.state == "CONNECTED")
+
     async def _on_knowledge_share(self, envelope: Any, conn: Any) -> None:
+        if not self._is_connected(envelope.from_):
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "knowledge_from_unconnected_peer",
+                    "peer": envelope.from_,
+                },
+            )
+            return
         try:
             item = self.knowledge.receive(dict(envelope.payload))
             self.obs.event(
@@ -597,6 +641,18 @@ class NodeContainer:
             pass  # ya recibido
 
     async def _on_knowledge_query(self, envelope: Any, conn: Any) -> None:
+        # Solo se responde a pares conectados (consulta de conocimiento
+        # autorizado); un desconocido no obtiene resultados.
+        if not self._is_connected(envelope.from_):
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "knowledge_query_unauthorized",
+                    "peer": envelope.from_,
+                },
+            )
+            return
         query = str(envelope.payload.get("query", ""))
         limit = int(envelope.payload.get("limit", 10))
         items = []
@@ -613,6 +669,16 @@ class NodeContainer:
         )
 
     async def _on_knowledge_response(self, envelope: Any, conn: Any) -> None:
+        if not self._is_connected(envelope.from_):
+            self.obs.incident(
+                "security",
+                "warning",
+                {
+                    "stage": "knowledge_from_unconnected_peer",
+                    "peer": envelope.from_,
+                },
+            )
+            return
         for item in envelope.payload.get("items", []):
             item.setdefault("author_mur_id", envelope.from_)
             try:

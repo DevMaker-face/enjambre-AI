@@ -2,9 +2,9 @@
 
 Ejemplo (tres instancias independientes):
 
-    python -m mur_node --data-dir .\\data-node1 --port 8101 --name Alfa --capabilities translation,summarization
-    python -m mur_node --data-dir .\\data-node2 --port 8102 --name Beta  --capabilities summarization,review
-    python -m mur_node --data-dir .\\data-node3 --port 8103 --name Gamma --capabilities translation,review
+    python -m mur_node --data-dir .\\data-node1 --port 8101 --name MUR-01 --capabilities translation,summarization
+    python -m mur_node --data-dir .\\data-node2 --port 8102 --name MUR-02 --capabilities summarization,review
+    python -m mur_node --data-dir .\\data-node3 --port 8103 --name MUR-03 --capabilities translation,review
 """
 
 from __future__ import annotations
