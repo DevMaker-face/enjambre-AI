@@ -5,13 +5,16 @@ from __future__ import annotations
 import base64
 import io
 import time
+from html import escape
+from pathlib import Path
 
 import qrcode
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from mur_kernel.ids import fingerprint
-from mur_node.container import NodeContainer, REPO_ROOT
+from mur_node.container import NodeContainer
+from mur_node.netinfo import lan_ip
 
 router = APIRouter(prefix="/api/system", tags=["system"])
 
@@ -64,9 +67,8 @@ def incidents(request: Request, limit: int = 50) -> dict:
     return {"incidents": container.obs.recent_incidents(limit=min(limit, 200))}
 
 
-@router.get("/qr-config")
-def qr_config(request: Request) -> JSONResponse:
-    """Devuelve un código QR con la configuración del nodo para escanear desde la app móvil.
+def _qr_info(request: Request) -> dict:
+    """Datos del QR de configuración del nodo para la app móvil.
 
     El QR codifica una URL ``mur://config`` con:
       - url: base de la API REST del nodo (p. ej. http://192.168.1.40:8101)
@@ -77,17 +79,11 @@ def qr_config(request: Request) -> JSONResponse:
     el token a mano.
     """
     container = _c(request)
-    # Obtener la IP real de la LAN (no 0.0.0.0) para que el móvil pueda conectarse.
+    # IP real de la LAN (no 0.0.0.0, no VPN, no loopback) para que el móvil
+    # u otro nodo pueda conectarse.
     host = container.config.host
-    if host in ("0.0.0.0", "::"):
-        try:
-            import socket as _socket
-            _s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-            _s.connect(("8.8.8.8", 80))
-            host = _s.getsockname()[0]
-            _s.close()
-        except Exception:  # noqa: BLE001
-            host = "127.0.0.1"
+    if host in ("0.0.0.0", "::", ""):
+        host = lan_ip()
     base_url = f"http://{host}:{container.config.port}"
     config_url = (
         f"mur://config?url={base_url}"
@@ -106,25 +102,60 @@ def qr_config(request: Request) -> JSONResponse:
     buffer = io.BytesIO()
     img.save(buffer, format="PNG")
     qr_base64 = base64.b64encode(buffer.getvalue()).decode("ascii")
-    return JSONResponse(
-        {
-            "mur_id": container.mur_id,
-            "name": container.identity.profile.name,
-            "url": container.config.ws_endpoint.rstrip("/ws/node"),
-            "token": container.api_token,
-            "config_url": config_url,
-            "qr_base64": f"data:image/png;base64,{qr_base64}",
-        }
-    )
+    return {
+        "mur_id": container.mur_id,
+        "name": container.identity.profile.name,
+        "url": container.config.ws_endpoint.rstrip("/ws/node"),
+        "token": container.api_token,
+        "config_url": config_url,
+        "qr_base64": f"data:image/png;base64,{qr_base64}",
+    }
 
 
-@router.get("/qr", response_class=FileResponse)
-def qr_page() -> FileResponse:
+@router.get("/qr-config")
+def qr_config(request: Request) -> JSONResponse:
+    """QR de configuración del nodo en JSON (imagen PNG en base64 + datos)."""
+    return JSONResponse(_qr_info(request))
+
+
+@router.get("/qr")
+def qr_page(request: Request) -> Response:
     """Sirve una página HTML simple que muestra el QR grande del nodo.
 
-    Se accede sin token para permitir el escaneo desde el móvil antes de
-    configurar la app. El QR se genera en el navegador con una librería
-    ligera (no depende de nada instalado en el servidor).
+    Se accede sin token para permitir el escaneo desde otro móvil antes de
+    configurar la app. Si ``static/qr.html`` no está empaquetado (APK con
+    Chaquopy) se genera una página mínima con el QR ya calculado en servidor.
     """
-    html_path = REPO_ROOT / "apps" / "node" / "mur_node" / "static" / "qr.html"
-    return FileResponse(html_path, media_type="text/html")
+    html_path = Path(__file__).resolve().parents[1] / "static" / "qr.html"
+    if html_path.is_file():
+        return FileResponse(html_path, media_type="text/html")
+    datos = _qr_info(request)
+    html = f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MUR · Código QR del nodo</title>
+<style>
+  body {{ margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #0b1020; color: #e2e8f0;
+         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+  .card {{ background: #111827; border: 1px solid #374151; border-radius: 16px;
+          padding: 24px; max-width: 420px; width: calc(100% - 32px); text-align: center; }}
+  h1 {{ font-size: 1.4rem; margin: 0 0 6px; color: #fbbf24; }}
+  p {{ margin: 6px 0; font-size: 0.85rem; color: #9ca3af; }}
+  img {{ width: 100%; max-width: 320px; border-radius: 12px; background: #fff; padding: 8px; margin: 12px 0; }}
+  code {{ color: #22d3ee; font-size: 0.75rem; word-break: break-all; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>{escape(datos["name"])}</h1>
+    <p>Escanea este código con la app MUR para conectarte a este nodo</p>
+    <img src="{datos["qr_base64"]}" alt="Código QR de configuración del nodo MUR">
+    <p><code>{escape(datos["config_url"].split("token=")[0])}token=…</code></p>
+    <p>{escape(datos["mur_id"])}</p>
+  </div>
+</body>
+</html>"""
+    return HTMLResponse(html)

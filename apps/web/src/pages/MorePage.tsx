@@ -2,6 +2,9 @@
 // gobernanza y seguridad.
 
 import { Boton, Tarjeta } from "../components/ui";
+import { PanelHud } from "../components/Hud";
+import { NodoLocalPanel } from "../components/NodoLocalPanel";
+import { nodoLocalDisponible } from "../api/nodoLocal";
 import { MemoryPage } from "./more/MemoryPage";
 import { KnowledgePage } from "./more/KnowledgePage";
 import { ProvidersPage } from "./more/ProvidersPage";
@@ -83,6 +86,12 @@ export function MorePage({
           </a>
         ))}
       </nav>
+
+      {nodoLocalDisponible() && (
+        <PanelHud titulo="Nodo en este móvil" className="mt-5">
+          <NodoLocalPanel modo="ajustes" />
+        </PanelHud>
+      )}
 
       <Tarjeta className="mt-5">
         <p className="mb-3 text-xs text-mur-apagado">

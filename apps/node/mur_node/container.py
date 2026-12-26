@@ -53,7 +53,21 @@ from mur_node.config import NodeConfig
 
 log = logging.getLogger("mur.node")
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+def _encontrar_raiz_repo() -> Path:
+    """Raíz del repositorio (donde viven alembic.ini y migrations/).
+
+    En un empaquetado sin esos archivos (APK con Chaquopy) no existe tal raíz:
+    se devuelve una ruta inocua para que las comprobaciones ``is_file()`` y
+    ``exists()`` den negativo y el nodo use el modo degradado (create_all).
+    """
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "alembic.ini").is_file() and (parent / "migrations").is_dir():
+            return parent
+    return here.parents[2] if len(here.parents) > 2 else here.parent
+
+
+REPO_ROOT = _encontrar_raiz_repo()
 
 
 class NodeContainer:
@@ -70,10 +84,15 @@ class NodeContainer:
 
         # --- persistencia -------------------------------------------------
         self.engine_db = create_engine_for(config.data_dir)
-        try:
-            run_migrations(config.data_dir, REPO_ROOT / "alembic.ini")
-        except Exception:  # noqa: BLE001 - fallback para entornos sin alembic.ini
-            log.warning("migraciones no disponibles; usando create_all", exc_info=True)
+        alembic_ini = REPO_ROOT / "alembic.ini"
+        if alembic_ini.is_file() and (REPO_ROOT / "migrations").is_dir():
+            try:
+                run_migrations(config.data_dir, alembic_ini)
+            except Exception:  # noqa: BLE001 - fallback para entornos sin alembic.ini
+                log.warning("migraciones no disponibles; usando create_all", exc_info=True)
+                Base.metadata.create_all(self.engine_db)
+        else:
+            # APK/Chaquopy: sin carpeta migrations; base nueva con create_all.
             Base.metadata.create_all(self.engine_db)
         self.uow = UnitOfWork(self.engine_db)
 

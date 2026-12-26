@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'com.chaquo.python'
 
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
@@ -16,6 +17,10 @@ android {
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            // El nodo MUR embebido (Chaquopy) solo se empaqueta para ARM de 64 bits.
+            abiFilters "arm64-v8a"
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
@@ -50,4 +55,53 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+// ---------------------------------------------------------------------------
+// Nodo MUR embebido en la app (Python 3.13 con Chaquopy 17.2).
+//
+// El APK incluye el nodo Python (apps/node + packages/*) y sus dependencias
+// para que el móvil pueda actuar como nodo real de la red (API REST en
+// 0.0.0.0:8101 y WebSocket /ws/node), además de ser cliente PWA.
+//
+// pydantic-core no publica wheel Android en PyPI ni en el índice de Chaquopy:
+// se usa la wheel arm64_v8a cp313 de pydantic-core 2.46.4 (compatible con
+// pydantic 2.13.4) desde app/wheels/ (ver wheels/LEEME.txt).
+// zeroconf no está disponible en Android: el nodo móvil arranca sin mDNS.
+// ---------------------------------------------------------------------------
+def murRoot = rootProject.file("../../..") // raíz del repositorio mur/
+def murPackages = [
+    "kernel", "identity", "security", "discovery", "transport", "social",
+    "cognition", "providers", "memory", "cooperation", "knowledge",
+    "governance", "observability", "notifications",
+]
+
+chaquopy {
+    defaultConfig {
+        version = "3.13"
+        pip {
+            options "--find-links", new File(projectDir, "wheels").absolutePath
+            install "fastapi==0.168.4"
+            install "starlette==1.11.2"
+            install "pydantic==2.13.4"
+            install "pydantic-core==2.46.4"
+            install "uvicorn==0.58.0"
+            install "websockets==17.4"
+            install "h11==0.16.0"
+            install "click==8.5.1"
+            install "sqlalchemy==2.1.10"
+            install "alembic==1.20.1"
+            install "httpx==0.29.0"
+            install "httpcore==1.0.9"
+            install "cryptography==42.0.8"
+            install "qrcode==8.3.1"
+            install "pillow==11.0.0"
+        }
+    }
+    sourceSets {
+        getByName("main") {
+            srcDirs = [file("$murRoot/apps/node").absolutePath] +
+                murPackages.collect { file("$murRoot/packages/$it").absolutePath }
+        }
+    }
 }

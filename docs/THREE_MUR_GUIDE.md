@@ -247,7 +247,7 @@ El mismo ciclo está cubierto por pruebas automatizadas:
 El mismo ciclo está cubierto por pruebas automatizadas:
 
 ```powershell
-.venv\Scripts\python -m pytest -q          # 274 pruebas: unit, integración, seguridad, e2e
+.venv\Scripts\python -m pytest -q          # 280 pruebas: unit, integración, seguridad, e2e
 .venv\Scripts\python -m pytest tests/e2e -q          # tres procesos nodo reales
 .venv\Scripts\python -m pytest tests/integration -q  # dos nodos reales, mDNS real, reconexión
 ```

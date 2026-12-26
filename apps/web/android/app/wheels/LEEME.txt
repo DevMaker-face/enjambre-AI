@@ -1,0 +1,11 @@
+Ruedas (wheels) locales que Chaquopy no puede resolver desde PyPI ni desde su
+índice (https://chaquo.com/pypi-13.1/).
+
+pydantic_core-2.46.4-cp313-cp313-android_24_arm64_v8a.whl
+  - Origen: https://pypi.kivyschool.com/packages/pydantic_core-2.46.4-cp313-cp313-android_24_arm64_v8a.whl
+  - SHA-256: 636d1adef06c728083beb99668c8e8aea07d0c587ec2257fbf084fa0007087a6
+  - Licencia: MIT (incluida en la wheel).
+  - Motivo: pydantic-core no publica wheels Android; esta wheel arm64_v8a
+    cp313 acompaña a pydantic==2.13.4 (que exige pydantic-core==2.46.4).
+  - Se carga con `pip { options "--find-links", <este directorio> }` en
+    apps/web/android/app/build.gradle.

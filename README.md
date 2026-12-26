@@ -30,11 +30,11 @@ recursos.
 | Cooperación multiagente (negociación, delegación, verificación con evidencia) | ✅ probado |
 | Conocimiento compartido con procedencia y permisos | ✅ probado |
 | Gobernanza y presupuestos | ✅ probado |
-| Interfaz PWA mobile-first + Android (Capacitor) | ✅ APK debug compilado; instalación y comunicación real pendientes |
+| Interfaz PWA mobile-first + Android (Capacitor) | ✅ probado en dispositivo real: cliente (QR) y **nodo MUR embebido** en el móvil (API/WS en la LAN; conexión PC ↔ móvil) |
 | Reconexión automática tras caída del par y recuperación tras reinicio | ✅ probado |
 | Servicio de señalización + modo relay (conectividad fuera de LAN) | ⚠️ implementado; requiere servidor de señalización, STUN/TURN y pruebas entre redes independientes |
 | Rotación de claves de sesión (MUR-HS-V2 periódico) | ⚠️ implementado; intervalo configurable, desactivado por defecto |
-| Pruebas: 274 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Pruebas: 280 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 
@@ -168,14 +168,15 @@ MIT
 
 ## Compilación para Android (APK)
 
-La interfaz de MUR es una **PWA mobile-first** envuelta con **Capacitor** para generar un APK instalable en Android.
+La interfaz de MUR es una **PWA mobile-first** envuelta con **Capacitor** para generar un APK instalable en Android. La app puede ser cliente de un nodo (QR) o **nodo MUR ella misma**: lleva embebido el nodo Python con Chaquopy 17.2 (detalle en [docs/ANDROID.md](docs/ANDROID.md)).
 
 ### Requisitos
 
 - Node.js 20+
 - Android Studio con SDK de Android y herramientas de línea de comandos
 - Variable de entorno `ANDROID_HOME` configurada
-- Un dispositivo Android conectado o un emulador
+- Python 3.13 en el `PATH` (Chaquopy lo usa para instalar las dependencias del nodo al compilar)
+- Un dispositivo Android arm64-v8a conectado o un emulador
 
 ### Pasos para compilar el APK
 

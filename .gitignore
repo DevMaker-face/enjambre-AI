@@ -27,6 +27,7 @@ data-node*/
 .env
 secrets.json
 *.murkey
+mur_node_qr*.png
 
 # Logs
 logs/

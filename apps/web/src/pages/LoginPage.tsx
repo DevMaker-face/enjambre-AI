@@ -13,8 +13,10 @@ import {
 import { obtenerIdentidad, obtenerSalud } from "../api/mur";
 import { EscanerQr } from "../components/EscanerQr";
 import { PanelHud } from "../components/Hud";
+import { NodoLocalPanel } from "../components/NodoLocalPanel";
 import { Boton, Campo, EntradaTexto, Tarjeta } from "../components/ui";
 import { parsearConfigQr } from "../lib/qr";
+import { nodoLocalDisponible } from "../api/nodoLocal";
 
 function IconoCamaraQr() {
   return (
@@ -142,6 +144,12 @@ export function LoginPage({ alConectar }: { alConectar: () => void }) {
             Escanear código QR
           </Boton>
         </PanelHud>
+
+        {nodoLocalDisponible() && (
+          <PanelHud titulo="Nodo en este móvil" className="mb-4">
+            <NodoLocalPanel modo="login" alConectar={conectar} />
+          </PanelHud>
+        )}
 
         <div className="mb-4 flex items-center gap-3 text-[10px] uppercase tracking-[0.25em] text-mur-apagado/80">
           <span aria-hidden className="h-px flex-1 bg-mur-borde" />o manual
