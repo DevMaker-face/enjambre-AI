@@ -48,6 +48,8 @@ donde `ik` es la clave pública Ed25519 de identidad (firma), `ak` la X25519 est
 
 **Consecuencia de seguridad:** el compromiso posterior de una clave de identidad de largo plazo **no** permite descifrar sesiones pasadas cuyas claves efímeras fueron destruidas (PFS). Verificado en `tests/unit/test_security.py` (TestHandshakeV2PFS).
 
+**Rotación de claves de sesión:** `MurTransport` soporta rotación periódica de claves mediante re-handshake MUR-HS-V2. Configurar `session_key_rotation_interval` (segundos) en `TransportConfig` o la variable de entorno correspondiente. Cuando el intervalo se supera, la conexión actual se cierra y se establece una nueva sesión con claves efímeras nuevas. El intervalo está desactivado por defecto (0). Las pruebas de rotación están en `tests/unit/test_transport.py` (TestSessionKeyRotation).
+
 ## 4. Modelo de amenazas
 
 ### Amenazas mitigadas

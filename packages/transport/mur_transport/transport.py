@@ -23,6 +23,7 @@ import random
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Protocol
 
 from mur_kernel.clock import iso, utcnow
@@ -97,6 +98,10 @@ class TransportConfig:
     relay_endpoint: str | None = None
     relay_reconnect_interval: float = 5.0
     relay_max_retries: int = 5
+    # --- rotación de claves de sesión (opcional) ---
+    # Intervalo (segundos) tras el cual se dispara un re-handshake MUR-HS-V2
+    # para derivar nuevas claves de sesión efímeras. 0 = desactivado.
+    session_key_rotation_interval: float = 0.0
 
 
 @dataclass
@@ -473,6 +478,14 @@ class MurTransport:
                 last_error = f"conexión: {exc}"
                 await asyncio.sleep(self._retry_delay(attempt))
                 continue
+            # Rotación de claves de sesión si el intervalo está configurado
+            # y ha transcurrido desde el establecimiento de la sesión.
+            # La rotación cierra la conexión actual y establece una nueva
+            # (nuevo dial + handshake MUR-HS-V2 con claves efímeras nuevas).
+            if self._cfg.session_key_rotation_interval > 0:
+                rotated = await self._rotate_session_if_needed(conn, peer_mur_id)
+                if rotated:
+                    conn = await self.ensure_connection(peer_mur_id)
             wire_envelope = envelope.model_dump(by_alias=True, mode="json")
             frame = conn.session.seal(wire_envelope)
             try:
@@ -500,6 +513,50 @@ class MurTransport:
             pending.failed = True
             self._pending.pop(envelope.id, None)
             raise DeliveryFailed(peer_mur_id, envelope.id, last_error)
+
+    async def _rotate_session_if_needed(
+        self, conn: PeerConnection, peer_mur_id: str
+    ) -> bool:
+        """Cierra la conexión actual si ha superado el intervalo de rotación,
+        para que la próxima entrega establezca una nueva sesión MUR-HS-V2
+        con claves efímeras nuevas (forward secrecy por rotación).
+
+        Devuelve True si se cerró la conexión (rotación ejecutada), False si
+        no fue necesario rotar.
+        """
+        interval = self._cfg.session_key_rotation_interval
+        if interval <= 0:
+            return False
+        try:
+            established = conn.established_at
+        except AttributeError:
+            return False
+        try:
+            established_dt = datetime.fromisoformat(established)
+        except (ValueError, TypeError):
+            return False
+        elapsed = (datetime.now(timezone.utc) - established_dt).total_seconds()
+        if elapsed < interval:
+            return False
+
+        self._on_event(
+            "session.rotation.start",
+            {"peer": peer_mur_id, "elapsed_s": elapsed, "interval_s": interval},
+        )
+
+        # Cerrar la conexión actual; ensure_connection creará una nueva.
+        conn.closed = True
+        self._unregister_conn(conn)
+        try:
+            await self._safe_close(conn.ws, 1000)
+        except Exception:  # noqa: BLE001
+            pass
+
+        self._on_event(
+            "session.rotation.completed",
+            {"peer": peer_mur_id},
+        )
+        return True
 
     def _retry_delay(self, attempt: int) -> float:
         return (

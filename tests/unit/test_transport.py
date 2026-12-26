@@ -13,6 +13,7 @@ import os
 import pytest
 
 from mur_identity import IdentityStore
+from mur_kernel.clock import iso, utcnow
 from mur_kernel.errors import SecurityError
 from mur_security.primitives import generate_identity_keys
 from mur_transport import (
@@ -516,3 +517,143 @@ class TestRelaySignaling:
             assert called == ["mur_peer"]
         finally:
             await transport.shutdown()
+
+
+class TestSessionKeyRotation:
+    """Pruebas de rotación de claves de sesión (re-handshake MUR-HS-V2
+    periódico)."""
+
+    async def _connected_pair(self, tmp_path, rotation_interval: float = 1.0):
+        """Dos transportes conectados mediante FakeWS."""
+        store_a = IdentityStore(tmp_path / "a")
+        store_b = IdentityStore(tmp_path / "b")
+        id_a = store_a.load_or_create(name="A")
+        id_b = store_b.load_or_create(name="B")
+
+        ws_a, ws_b = FakeWS("a"), FakeWS("b")
+        ws_a.peer, ws_b.peer = ws_b, ws_a
+
+        transport_a = MurTransport(
+            keys=id_a.keys,
+            mur_id=id_a.mur_id,
+            config=_fast_config(
+                session_key_rotation_interval=rotation_interval,
+                handshake_timeout=2.0,
+                ack_timeout=1.0,
+                max_retries=1,
+            ),
+            connector=lambda uri, timeout: asyncio.sleep(0, result=ws_a),
+            get_peer_public_key=lambda mid: (
+                id_b.keys.ed25519_public_raw() if mid == id_b.mur_id else None
+            ),
+            get_peer_endpoint=lambda mid: "ws://test/ws",
+        )
+        transport_b = MurTransport(
+            keys=id_b.keys,
+            mur_id=id_b.mur_id,
+            config=_fast_config(
+                session_key_rotation_interval=rotation_interval,
+                handshake_timeout=2.0,
+                ack_timeout=1.0,
+                max_retries=1,
+            ),
+            connector=lambda uri, timeout: asyncio.sleep(0, result=ws_b),
+            get_peer_public_key=lambda mid: (
+                id_a.keys.ed25519_public_raw() if mid == id_a.mur_id else None
+            ),
+            get_peer_endpoint=lambda mid: "ws://test/ws",
+        )
+
+        transport_a.register_handler(MessageType.MESSAGE, lambda e, c: asyncio.sleep(0))
+        transport_b.register_handler(MessageType.MESSAGE, lambda e, c: asyncio.sleep(0))
+
+        listener_b = asyncio.create_task(transport_b.handle_incoming_ws(ws_b))
+        await transport_a.ensure_connection(id_b.mur_id)
+        await asyncio.sleep(0.1)
+        return transport_a, transport_b, id_a, id_b, ws_a, ws_b, listener_b
+
+    async def test_rotation_disabled_by_default(self, tmp_path):
+        """Por defecto, session_key_rotation_interval es 0 (desactivado)."""
+        transport_a, transport_b, id_a, id_b, ws_a, ws_b, listener_b = (
+            await self._connected_pair(tmp_path, 0.0)
+        )
+        try:
+            assert transport_a._cfg.session_key_rotation_interval == 0.0
+            frame = transport_a._established_conn(id_b.mur_id).session.seal(
+                {"type": "MESSAGE", "payload": {"text": "test"}}
+            )
+            env = transport_b._established_conn(id_a.mur_id).session.open(frame)
+            assert env["payload"]["text"] == "test"
+        finally:
+            await transport_a.shutdown()
+            await transport_b.shutdown()
+            listener_b.cancel()
+
+    async def test_rotate_session_if_needed_false_when_recent(self, tmp_path):
+        """Si la sesión es reciente, _rotate_session_if_needed devuelve False
+        y no cierra la conexión."""
+        transport_a, transport_b, id_a, id_b, ws_a, ws_b, listener_b = (
+            await self._connected_pair(tmp_path, rotation_interval=3600.0)
+        )
+        try:
+            conn_a = transport_a._established_conn(id_b.mur_id)
+            # Sesión recién creada: no debe rotar.
+            rotated = await transport_a._rotate_session_if_needed(
+                conn_a, id_b.mur_id
+            )
+            assert rotated is False
+            # La conexión sigue establecida.
+            assert transport_a._established_conn(id_b.mur_id) is not None
+        finally:
+            await transport_a.shutdown()
+            await transport_b.shutdown()
+            listener_b.cancel()
+
+    async def test_rotate_session_if_needed_true_when_old(self, tmp_path):
+        """Si la sesión supera el intervalo, _rotate_session_if_needed devuelve
+        True y cierra la conexión (fuerza nuevo handshake en el próximo envío)."""
+        transport_a, transport_b, id_a, id_b, ws_a, ws_b, listener_b = (
+            await self._connected_pair(tmp_path, rotation_interval=1.0)
+        )
+        try:
+            conn_a = transport_a._established_conn(id_b.mur_id)
+            old_cid = conn_a.session.cid
+            # Forzar la sesión como antigua (supera el intervalo de 1s).
+            conn_a.established_at = iso(
+                utcnow() - __import__("datetime", fromlist=["timedelta"]).timedelta(seconds=3600)
+            )
+
+            rotated = await transport_a._rotate_session_if_needed(
+                conn_a, id_b.mur_id
+            )
+            assert rotated is True
+            # La conexión debe estar cerrada y desregistrada.
+            assert transport_a._established_conn(id_b.mur_id) is None
+            assert conn_a.closed is True
+
+        finally:
+            await transport_a.shutdown()
+            await transport_b.shutdown()
+            listener_b.cancel()
+
+    async def test_rotation_interval_zero_returns_false(self, tmp_path):
+        """Con intervalo 0, _rotate_session_if_needed nunca rota aunque la
+        sesión sea antigua."""
+        transport_a, transport_b, id_a, id_b, ws_a, ws_b, listener_b = (
+            await self._connected_pair(tmp_path, rotation_interval=0.0)
+        )
+        try:
+            conn_a = transport_a._established_conn(id_b.mur_id)
+            # Forzar la sesión como antigua.
+            conn_a.established_at = iso(
+                utcnow() - __import__("datetime", fromlist=["timedelta"]).timedelta(seconds=3600)
+            )
+            rotated = await transport_a._rotate_session_if_needed(
+                conn_a, id_b.mur_id
+            )
+            assert rotated is False
+            assert transport_a._established_conn(id_b.mur_id) is not None
+        finally:
+            await transport_a.shutdown()
+            await transport_b.shutdown()
+            listener_b.cancel()

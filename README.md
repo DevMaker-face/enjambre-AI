@@ -33,7 +33,8 @@ recursos.
 | Interfaz PWA mobile-first + Android (Capacitor) | ✅ APK debug compilado; instalación y comunicación real pendientes |
 | Reconexión automática tras caída del par y recuperación tras reinicio | ✅ probado |
 | Servicio de señalización + modo relay (conectividad fuera de LAN) | ⚠️ implementado; requiere servidor de señalización, STUN/TURN y pruebas entre redes independientes |
-| Pruebas: 270 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
+| Rotación de claves de sesión (MUR-HS-V2 periódico) | ⚠️ implementado; intervalo configurable, desactivado por defecto |
+| Pruebas: 274 automatizadas (unit, integración, seguridad, e2e 3 nodos) | ✅ pasando |
 
 ## Inicio rápido
 

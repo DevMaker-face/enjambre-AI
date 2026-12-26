@@ -200,6 +200,12 @@ lógica de seguridad crítica vive exclusivamente en el backend.
   relay solo ve frames cifrados. Implementado pero no validado entre
   redes independientes (requiere servidor de señalización, STUN/TURN
   externos).
+- **Rotación de claves de sesión**: `MurTransport` soporta rotación
+  periódica de claves mediante re-handshake MUR-HS-V2. Configurable vía
+  `session_key_rotation_interval` en `TransportConfig`. Desactivado por
+  defecto (intervalo 0). Cuando se activa, la conexión se cierra y se
+  establece una nueva sesión con claves efímeras nuevas al superar el
+  intervalo, proporcionando forward secrecy por rotación.
 
 ## 7. Decisiones
 

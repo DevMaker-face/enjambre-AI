@@ -242,7 +242,41 @@ El mismo ciclo está cubierto por pruebas automatizadas:
 .venv\Scripts\python -m pytest tests/integration -q  # dos nodos reales, mDNS real, reconexión
 ```
 
-## 12. Despliegue y Android — estado de validación
+## 11. Comprobación automatizada
+
+El mismo ciclo está cubierto por pruebas automatizadas:
+
+```powershell
+.venv\Scripts\python -m pytest -q          # 274 pruebas: unit, integración, seguridad, e2e
+.venv\Scripts\python -m pytest tests/e2e -q          # tres procesos nodo reales
+.venv\Scripts\python -m pytest tests/integration -q  # dos nodos reales, mDNS real, reconexión
+```
+
+## 12. Scripts de laboratorio Windows 11
+
+En `scripts/lab/` se incluyen scripts PowerShell para iniciar, detener y verificar los tres nodos MUR más el servidor de señalización en un PC Windows 11:
+
+| Script | Propósito |
+|--------|-----------|
+| `scripts/lab/iniciar-laboratorio.ps1` | Arranca señalización (puerto 8200) + MUR-01/02/03 (puertos 8101-8103) |
+| `scripts/lab/detener-laboratorio.ps1` | Detiene todos los servicios del laboratorio |
+| `scripts/lab/verificar-laboratorio.ps1` | Comprueba salud de cada nodo y muestra sus `mur_id` |
+
+Uso:
+```powershell
+# 1. Iniciar servicios
+.\scripts\lab\iniciar-laboratorio.ps1
+
+# 2. Verificar que están vivos y ver identidades
+.\scripts\lab\verificar-laboratorio.ps1
+
+# 3. Detener al terminar
+.\scripts\lab\detener-laboratorio.ps1
+```
+
+Cada nodo usa su propio `data-dir` (`data-node8101`, `data-node8102`, `data-node8103`) con identidad, claves, DB y secretos independientes. Los logs se escriben en `logs/`.
+
+## 13. Despliegue y Android — estado de validación
 
 | Área | Estado | Nota |
 |------|--------|------|
