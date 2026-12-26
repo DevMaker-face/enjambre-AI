@@ -28,3 +28,28 @@ body {
 .scroll-suave {
   scroll-behavior: smooth;
 }
+/* ---------------------------------------------------------------- HUD */
+/* Línea de escaneo animada del escáner QR. */
+@keyframes hud-scan {
+  0% { top: 4%; opacity: 0.25; }
+  12% { opacity: 0.95; }
+  50% { opacity: 0.95; }
+  88% { opacity: 0.25; }
+  100% { top: 96%; opacity: 0.25; }
+}
+
+.hud-scanline {
+  animation: hud-scan 2.2s ease-in-out infinite;
+}
+
+/* Con el escáner activo la cámara se dibuja detrás del WebView: ocultamos la
+   app (que se renderiza en #root) y dejamos transparente el fondo. El overlay
+   del escáner se monta en <body> mediante un portal. */
+html:has(body.escaneando-qr),
+body.escaneando-qr {
+  background: transparent !important;
+}
+
+body.escaneando-qr #root {
+  display: none;
+}

@@ -1,23 +1,22 @@
-// Inicio (dashboard): identidad, estado operativo, actividad, tareas y contactos.
+// Inicio (dashboard HUD): identidad, estado operativo con medidores, actividad,
+// tareas y contactos.
 
-import { actualizarIdentidad, listarContactos, listarSesiones, listarTareas, obtenerActividad, obtenerIdentidad, obtenerSalud } from "../api/mur";
+import {
+  actualizarIdentidad,
+  listarContactos,
+  listarSesiones,
+  listarTareas,
+  obtenerActividad,
+  obtenerIdentidad,
+  obtenerSalud,
+} from "../api/mur";
 import type { Tarea } from "../api/types";
+import { MedidorRadial, PanelHud } from "../components/Hud";
 import { IdentityCard } from "../components/IdentityCard";
 import { Insignia, NotaError, Seccion, Tarjeta, Vacio } from "../components/ui";
 import { navegar } from "../hooks/useHashRuta";
 import { usePolling } from "../hooks/usePolling";
 import { duracion, esTareaTerminal, etiquetaEvento, idCorto, nombrePar, tiempoRelativo } from "../lib/format";
-
-function Estadistica({ etiqueta, valor, tono }: { etiqueta: string; valor: string; tono?: "exito" | "alerta" | "peligro" }) {
-  const color =
-    tono === "exito" ? "text-emerald-300" : tono === "alerta" ? "text-amber-300" : tono === "peligro" ? "text-rose-300" : "text-slate-100";
-  return (
-    <div className="rounded-xl border border-mur-borde bg-mur-campo p-3">
-      <p className="text-[11px] text-mur-apagado">{etiqueta}</p>
-      <p className={`mt-1 truncate text-base font-bold ${color}`}>{valor}</p>
-    </div>
-  );
-}
 
 export function HomePage() {
   const salud = usePolling(obtenerSalud, 5000);
@@ -34,6 +33,8 @@ export function HomePage() {
     (sesion) => sesion.state === "established"
   ).length;
   const listaContactos = contactos.datos?.contacts ?? [];
+  const eventos = actividad.datos?.events ?? [];
+  const enLinea = salud.datos?.status === "ok";
 
   return (
     <div>
@@ -61,40 +62,85 @@ export function HomePage() {
       />
 
       <div className="mt-5">
-        <Seccion titulo="Estado operativo">
+        <PanelHud
+          titulo="Estado operativo"
+          insignia={
+            salud.datos ? (
+              <Insignia tono={enLinea ? "exito" : "peligro"}>
+                {enLinea ? "EN LÍNEA" : `ESTADO ${salud.datos.status.toUpperCase()}`}
+              </Insignia>
+            ) : undefined
+          }
+        >
           {salud.error ? (
             <NotaError mensaje={salud.error} alReintentar={salud.refrescar} />
           ) : (
-            <div className="grid grid-cols-2 gap-2">
-              <Estadistica
-                etiqueta="Nodo"
-                valor={salud.datos?.status === "ok" ? "En línea" : salud.datos ? salud.datos.status : "…"}
-                tono={salud.datos?.status === "ok" ? "exito" : "alerta"}
-              />
-              <Estadistica
-                etiqueta="Antigüedad"
-                valor={salud.datos ? duracion(salud.datos.uptime_s) : "…"}
-              />
-              <Estadistica
-                etiqueta="Sesiones activas"
-                valor={sesiones.datos ? String(sesionesEstablecidas) : "…"}
-                tono={sesionesEstablecidas > 0 ? "exito" : undefined}
-              />
-              <Estadistica
-                etiqueta="Tareas activas"
-                valor={tareas.datos ? String(tareasActivas.length) : "…"}
-              />
-              <Estadistica
-                etiqueta="Contactos"
-                valor={contactos.datos ? String(listaContactos.length) : "…"}
-              />
-              <Estadistica
-                etiqueta="Versión nodo"
-                valor={salud.datos?.node_version ?? "…"}
-              />
+            <div className="flex flex-col gap-4">
+              <div className="flex justify-center pt-1">
+                <MedidorRadial
+                  tamano={150}
+                  valor={enLinea ? 100 : 0}
+                  maximo={100}
+                  texto={enLinea ? "100" : "0"}
+                  unidad="% salud"
+                  etiqueta={salud.datos?.name ?? "Conectando…"}
+                  detalle={salud.datos ? `activo hace ${duracion(salud.datos.uptime_s)}` : undefined}
+                  tono={enLinea ? "exito" : salud.datos ? "peligro" : "alerta"}
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <MedidorRadial
+                  tamano={94}
+                  valor={sesionesEstablecidas}
+                  maximo={8}
+                  texto={sesiones.datos ? String(sesionesEstablecidas) : "…"}
+                  etiqueta="Sesiones"
+                  detalle="activas"
+                  tono={sesionesEstablecidas > 0 ? "exito" : "acento"}
+                />
+                <MedidorRadial
+                  tamano={94}
+                  valor={tareasActivas.length}
+                  maximo={8}
+                  texto={tareas.datos ? String(tareasActivas.length) : "…"}
+                  etiqueta="Tareas"
+                  detalle="en curso"
+                  tono={tareasActivas.length > 0 ? "violeta" : "acento"}
+                />
+                <MedidorRadial
+                  tamano={94}
+                  valor={listaContactos.length}
+                  maximo={12}
+                  texto={contactos.datos ? String(listaContactos.length) : "…"}
+                  etiqueta="Contactos"
+                  detalle="conectados"
+                  tono="acento"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-mur-borde/70 pt-3 font-mono text-[10px] uppercase tracking-[0.12em] text-mur-apagado">
+                <span>
+                  versión nodo{" "}
+                  <span className="text-slate-200">{salud.datos?.node_version ?? "…"}</span>
+                </span>
+                <span>
+                  protocolo{" "}
+                  <span className="text-slate-200">{salud.datos?.protocol_version ?? "…"}</span>
+                </span>
+                <span>
+                  fp <span className="text-slate-200">{salud.datos?.identity_fingerprint ?? "…"}</span>
+                </span>
+                <span>
+                  eventos{" "}
+                  <span className="text-slate-200">
+                    {actividad.datos ? eventos.length : "…"}
+                  </span>
+                </span>
+              </div>
             </div>
           )}
-        </Seccion>
+        </PanelHud>
       </div>
 
       <Seccion
@@ -133,11 +179,11 @@ export function HomePage() {
         {actividad.error && (
           <NotaError mensaje={actividad.error} alReintentar={actividad.refrescar} />
         )}
-        {!actividad.error && actividad.datos && actividad.datos.events.length === 0 && (
+        {!actividad.error && actividad.datos && eventos.length === 0 && (
           <Vacio>Sin actividad todavía.</Vacio>
         )}
         <ul className="flex flex-col gap-1.5">
-          {(actividad.datos?.events ?? []).map((evento) => (
+          {eventos.map((evento) => (
             <li
               key={evento.id}
               className="flex items-baseline justify-between gap-3 rounded-xl border border-mur-borde/60 bg-mur-campo/50 px-3 py-2 text-sm"

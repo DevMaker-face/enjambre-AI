@@ -122,10 +122,16 @@ export function BottomNav({ pestanaActiva }: { pestanaActiva: string }) {
               key={pestana.ruta}
               href={`#${pestana.ruta}`}
               aria-current={activa ? "page" : undefined}
-              className={`flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors ${
+              className={`relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors ${
                 activa ? "text-mur-accent" : "text-slate-500 active:text-slate-300"
               }`}
             >
+              {activa && (
+                <span
+                  aria-hidden
+                  className="absolute top-0 h-0.5 w-9 rounded-full bg-mur-accent shadow-[0_0_12px_2px_rgba(34,211,238,0.75)]"
+                />
+              )}
               <Icono activa={activa} />
               <span>{pestana.nombre}</span>
             </a>

@@ -3,7 +3,8 @@
 import { useState } from "react";
 import type { Identidad } from "../api/types";
 import { idCorto } from "../lib/format";
-import { AreaTexto, Boton, BotonCopiar, Campo, EntradaTexto, Tarjeta } from "./ui";
+import { AreaTexto, Boton, BotonCopiar, Campo, EntradaTexto } from "./ui";
+import { PanelHud } from "./Hud";
 
 interface IdentityCardProps {
   identidad: Identidad;
@@ -54,7 +55,7 @@ export function IdentityCard({ identidad, alGuardar }: IdentityCardProps) {
   };
 
   return (
-    <Tarjeta className="border-mur-accent/25 bg-gradient-to-br from-mur-panel to-mur-campo">
+    <PanelHud>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-lg font-bold text-slate-100" data-testid="nombre-mur">
@@ -156,6 +157,6 @@ export function IdentityCard({ identidad, alGuardar }: IdentityCardProps) {
           </Boton>
         </div>
       )}
-    </Tarjeta>
+    </PanelHud>
   );
 }
