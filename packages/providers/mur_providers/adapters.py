@@ -170,6 +170,75 @@ class ProviderAdapter(ABC):
                 return float(model.get("cost_units", 1.0))
         return 1.0
 
+    # ------------------------------------------------------------------ descubrimiento de modelos
+    CAP_TEXT = "text"        # generación de texto / chat
+    CAP_CODE = "code"        # generación de código
+    CAP_EMBEDDING = "embedding"  # embeddings / vectores
+    CAP_IMAGE = "image"      # generación / edición de imágenes
+    CAP_AUDIO = "audio"      # audio / voz
+
+    # Mapeo de tipo de tarea a capacidades requeridas por el modelo.
+    TASK_CAPABILITIES: dict[str, set[str]] = {
+        "summarization": {CAP_TEXT},
+        "translation": {CAP_TEXT},
+        "review": {CAP_TEXT},
+        "coding": {CAP_CODE},
+        "embedding": {CAP_EMBEDDING},
+        "image_generation": {CAP_IMAGE},
+        "general": {CAP_TEXT},
+    }
+
+    def model_capabilities(self, model_id: str) -> set[str]:
+        """Devuelve las capacidades declaradas de un modelo (vacías si se desconoce)."""
+        for model in self.models:
+            if model.get("id") == model_id:
+                tags = model.get("tags", []) or []
+                caps = set(tags)
+                # Mapeo de tags de tarea a capacidades canónicas.
+                task_to_cap = {
+                    "general": self.CAP_TEXT,
+                    "summarization": self.CAP_TEXT,
+                    "translation": self.CAP_TEXT,
+                    "review": self.CAP_TEXT,
+                    "coding": self.CAP_CODE,
+                    "embedding": self.CAP_EMBEDDING,
+                    "image_generation": self.CAP_IMAGE,
+                }
+                for tag, cap in task_to_cap.items():
+                    if tag in caps:
+                        caps.add(cap)
+                # Heurística por nombre si no hay capacidades aún.
+                if not caps:
+                    caps = self._infer_capabilities_from_name(model_id)
+                return caps
+        return set()
+
+    def _infer_capabilities_from_name(self, model_id: str) -> set[str]:
+        """Infere capacidades a partir del nombre del modelo."""
+        name = model_id.lower()
+        caps: set[str] = set()
+        if any(k in name for k in ("embed",)):
+            caps.add(self.CAP_EMBEDDING)
+        if any(k in name for k in ("dall-e", "midjourney", "stable-diffusion", "imagen")):
+            caps.add(self.CAP_IMAGE)
+        if any(k in name for k in ("whisper", "tts", "tts-", "audio")):
+            caps.add(self.CAP_AUDIO)
+        if any(k in name for k in ("code", "codestral", "deepseek-coder")):
+            caps.add(self.CAP_CODE)
+        if not caps:
+            # Por defecto se asume generación de texto.
+            caps.add(self.CAP_TEXT)
+        return caps
+
+    async def discover_models(self) -> list[dict[str, Any]]:
+        """Descubre los modelos disponibles en el proveedor remoto.
+
+        La implementación base devuelve los modelos ya configurados
+        (sin llamada de red). Los adaptadores con endpoint /models
+        pueden sobrescribir este método para consultar al proveedor.
+        """
+        return list(self.models)
+
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=self.request_timeout())
@@ -279,6 +348,33 @@ class OpenAIAdapter(ProviderAdapter):
             latency_ms=int((time.monotonic() - started) * 1000),
         )
 
+    async def discover_models(self) -> list[dict[str, Any]]:
+        """Consulta GET /v1/models de OpenAI (o endpoint compatible, ej. NVIDIA NIM)."""
+        try:
+            response = await self._http().get(
+                f"{self.base_url().rstrip('/')}/models",
+                headers={"Authorization": f"Bearer {self.api_key()}"},
+            )
+        except httpx.HTTPError:
+            return list(self.models)
+        if not response.is_success:
+            return list(self.models)
+        data = response.json()
+        discovered: list[dict[str, Any]] = []
+        for item in data.get("data", []):
+            model_id = item.get("id", "")
+            if not model_id:
+                continue
+            discovered.append(
+                {
+                    "id": model_id,
+                    "tags": ["text"],
+                    "cost_units": 1,
+                    "owned_by": item.get("owned_by", ""),
+                }
+            )
+        return discovered or list(self.models)
+
 
 class AnthropicAdapter(ProviderAdapter):
     type_name = TYPE_ANTHROPIC
@@ -332,6 +428,11 @@ class AnthropicAdapter(ProviderAdapter):
             latency_ms=int((time.monotonic() - started) * 1000),
             units_used=estimate_units(req.prompt, self.model_cost(model)),
         )
+
+    async def discover_models(self) -> list[dict[str, Any]]:
+        """Anthropic no expone endpoint /models público; devuelve los
+        configurados con capacidades inferidas por nombre."""
+        return list(self.models)
 
 
 class GeminiAdapter(ProviderAdapter):
@@ -387,6 +488,32 @@ class GeminiAdapter(ProviderAdapter):
             units_used=estimate_units(req.prompt, self.model_cost(model)),
         )
 
+    async def discover_models(self) -> list[dict[str, Any]]:
+        """Consulta GET /v1beta/models de Gemini (requiere key en query)."""
+        try:
+            response = await self._http().get(
+                f"{self.base_url().rstrip('/')}/v1beta/models",
+                params={"key": self.api_key()},
+            )
+        except httpx.HTTPError:
+            return list(self.models)
+        if not response.is_success:
+            return list(self.models)
+        data = response.json()
+        discovered: list[dict[str, Any]] = []
+        for item in data.get("models", []):
+            model_id = item.get("name", "").replace("models/", "")
+            if not model_id:
+                continue
+            discovered.append(
+                {
+                    "id": model_id,
+                    "tags": ["text"],
+                    "cost_units": 1,
+                }
+            )
+        return discovered or list(self.models)
+
 
 class OllamaAdapter(ProviderAdapter):
     """Modelos locales compatibles con Ollama (sin clave API)."""
@@ -441,6 +568,29 @@ class OllamaAdapter(ProviderAdapter):
             latency_ms=int((time.monotonic() - started) * 1000),
             units_used=estimate_units(req.prompt, self.model_cost(model)),
         )
+
+    async def discover_models(self) -> list[dict[str, Any]]:
+        """Consulta GET /api/tags de Ollama."""
+        try:
+            response = await self._http().get(f"{self._base()}/api/tags")
+        except httpx.HTTPError:
+            return list(self.models)
+        if not response.is_success:
+            return list(self.models)
+        data = response.json()
+        discovered: list[dict[str, Any]] = []
+        for item in data.get("models", []):
+            model_id = item.get("name", "")
+            if not model_id:
+                continue
+            discovered.append(
+                {
+                    "id": model_id,
+                    "tags": ["text"],
+                    "cost_units": 1,
+                }
+            )
+        return discovered or list(self.models)
 
 
 ADAPTER_TYPES: dict[str, type[ProviderAdapter]] = {

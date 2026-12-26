@@ -64,6 +64,7 @@ class ModelRouter:
         self._task_budget_getter = task_budget_getter or (lambda: 10**9)
         self._circuits: dict[str, _Circuit] = {}
         self._latency_ema: dict[str, float] = {}
+        self._model_cache: dict[str, list[dict[str, Any]]] = {}
 
     # ------------------------------------------------------------- selección
     def _circuit_open(self, provider_name: str) -> bool:
@@ -77,7 +78,7 @@ class ModelRouter:
         circuit.open_until = 0.0
         return False
 
-    def select(
+    async def select(
         self,
         req: CompletionRequest,
         task_id: str = "",
@@ -103,13 +104,31 @@ class ModelRouter:
                 continue
             if req.privacy_tier_required == PRIVACY_LOCAL and adapter.privacy_tier != PRIVACY_LOCAL:
                 continue
-            models = adapter.models or [{"id": ""}]
+            # Auto-descubrimiento de modelos (con cache por adaptador).
+            if adapter.name not in self._model_cache:
+                try:
+                    discovered = await adapter.discover_models()
+                except Exception:  # noqa: BLE001 - fallback a modelos configurados
+                    discovered = list(adapter.models)
+                self._model_cache[adapter.name] = discovered
+            models = self._model_cache[adapter.name] or [{"id": ""}]
             model_pref = req.model
             chosen = None
+            required_caps = adapter.TASK_CAPABILITIES.get(
+                req.task_type or "general", {adapter.CAP_TEXT}
+            )
             for model in models:
                 model_id = model.get("id", "")
                 if model_pref and model_id != model_pref:
                     continue
+                # Filtrado por capacidades: el modelo debe tener las
+                # capacidades requeridas para el tipo de tarea.
+                caps = adapter.model_capabilities(model_id)
+                if required_caps and not (caps & required_caps):
+                    continue
+                # Filtrado por etiquetas de tarea: si el modelo declara
+                # etiquetas específicas, el task_type debe coincidir con
+                # alguna (o el modelo ser "general").
                 tags = model.get("tags", [])
                 if req.task_type and tags and req.task_type not in tags and "general" not in tags:
                     continue
@@ -154,7 +173,7 @@ class ModelRouter:
         failovers = 0
         while failovers <= MAX_FAILOVERS:
             try:
-                decision = self.select(req, task_id=task_id, exclude=set(tried))
+                decision = await self.select(req, task_id=task_id, exclude=set(tried))
             except ProviderUnavailable:
                 if last_response is not None:
                     return last_response

@@ -186,51 +186,51 @@ class TestRouter:
             task_budget_getter=lambda: task,
         )
 
-    def test_selects_available_simulator(self, env):
+    async def test_selects_available_simulator(self, env):
         env.registry.upsert_config(
             {"name": "sim", "type": "simulator", "models": [{"id": "s1", "tags": ["general"]}]}
         )
         router = self._router(env.registry.build_adapters(), env)
-        decision = router.select(CompletionRequest(prompt="hola", task_type="general"))
+        decision = await router.select(CompletionRequest(prompt="hola", task_type="general"))
         assert decision.provider == "sim"
         assert decision.model == "s1"
 
-    def test_no_candidates_raises(self, env):
+    async def test_no_candidates_raises(self, env):
         router = self._router([], env)
         with pytest.raises(ProviderUnavailable):
-            router.select(CompletionRequest(prompt="hola"))
+            await router.select(CompletionRequest(prompt="hola"))
 
-    def test_privacy_local_excludes_cloud(self, env):
+    async def test_privacy_local_excludes_cloud(self, env):
         env.registry.upsert_config(
             {"name": "cloud-sim", "type": "simulator", "privacy_tier": "cloud",
              "models": [{"id": "s1", "tags": ["general"]}]}
         )
         router = self._router(env.registry.build_adapters(), env)
         with pytest.raises(ProviderUnavailable):
-            router.select(
+            await router.select(
                 CompletionRequest(prompt="secreto", privacy_tier_required=PRIVACY_LOCAL)
             )
 
-    def test_privacy_local_allows_local(self, env):
+    async def test_privacy_local_allows_local(self, env):
         env.registry.upsert_config(
             {"name": "local-ollama", "type": "ollama", "privacy_tier": PRIVACY_LOCAL,
              "base_url": "http://127.0.0.1:11434", "models": [{"id": "llama3.2", "tags": ["general"]}]}
         )
         router = self._router(env.registry.build_adapters(), env)
-        decision = router.select(
+        decision = await router.select(
             CompletionRequest(prompt="secreto", privacy_tier_required=PRIVACY_LOCAL)
         )
         assert decision.provider == "local-ollama"
 
-    def test_budget_blocks_selection(self, env):
+    async def test_budget_blocks_selection(self, env):
         env.registry.upsert_config(
             {"name": "sim", "type": "simulator", "models": [{"id": "s1", "tags": ["general"]}]}
         )
         router = self._router(env.registry.build_adapters(), env, daily=0)
         with pytest.raises(ProviderUnavailable):
-            router.select(CompletionRequest(prompt="algo largo " * 100))
+            await router.select(CompletionRequest(prompt="algo largo " * 100))
 
-    def test_task_type_filter(self, env):
+    async def test_task_type_filter(self, env):
         env.registry.upsert_config(
             {"name": "sim", "type": "simulator",
              "models": [{"id": "trad", "tags": ["translation"], "cost_units": 1}]}
@@ -238,9 +238,9 @@ class TestRouter:
         router = self._router(env.registry.build_adapters(), env)
         # la tarea no es de traducción y el modelo sólo tiene esa etiqueta
         with pytest.raises(ProviderUnavailable):
-            router.select(CompletionRequest(prompt="x", task_type="summarization"))
+            await router.select(CompletionRequest(prompt="x", task_type="summarization"))
         # con la tarea correcta, sí
-        decision = router.select(CompletionRequest(prompt="x", task_type="translation"))
+        decision = await router.select(CompletionRequest(prompt="x", task_type="translation"))
         assert decision.model == "trad"
 
     async def test_failover_to_healthy_provider(self, env):

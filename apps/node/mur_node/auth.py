@@ -6,8 +6,8 @@ import secrets
 
 from fastapi import HTTPException, Request
 
-# Rutas públicas (salud y WebSocket, este último con handshake criptográfico)
-PUBLIC_PATHS = frozenset({"/api/system/health"})
+# Rutas públicas (salud, QR de configuración y WebSocket con handshake)
+PUBLIC_PATHS = frozenset({"/api/system/health", "/api/system/qr-config"})
 
 
 async def require_token(request: Request) -> None:

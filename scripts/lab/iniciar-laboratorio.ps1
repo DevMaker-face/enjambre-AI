@@ -41,8 +41,8 @@ $signalArgs = @(
     "-m", "uvicorn", "infrastructure.signaling.server:app",
     "--host", "0.0.0.0", "--port", "8200"
 )
-$signalEnv = @{ MUR_SIGNALING_HOST = "0.0.0.0"; MUR_SIGNALING_PORT = "8200" }
-foreach ($k in $signalEnv.Keys) { $env:$k = $signalEnv[$k] }
+$env:MUR_SIGNALING_HOST = "0.0.0.0"
+$env:MUR_SIGNALING_PORT = "8200"
 $signalProc = Iniciar-Servicio -Nombre "signaling" -Argumentos ($signalArgs -join " ") -LogFile "logs\signaling.log"
 Start-Sleep -Milliseconds 800
 
