@@ -1,7 +1,10 @@
 // Raíz de la app: sesión (login), enrutado por hash y marco mobile-first.
 // Soporta deep link mur://config?url=...&token=... para configuración vía QR.
+// En el APK (Capacitor) el intent nativo llega por el plugin @capacitor/app;
+// en la PWA en navegador llega como window.location.href.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { App as CapApp } from "@capacitor/app";
 import { borrarToken, guardarBaseUrl, guardarToken, obtenerToken } from "./api/client";
 import { pestanaDe, useHashRuta } from "./hooks/useHashRuta";
 import { BottomNav } from "./components/BottomNav";
@@ -14,11 +17,10 @@ import { MorePage } from "./pages/MorePage";
 
 export default function App() {
   const [token, setToken] = useState(obtenerToken);
-  const [configurado, setConfigurado] = useState(false);
   const ruta = useHashRuta();
 
   // Aplicar deep link mur://config?url=...&token=...
-  const aplicarDeepLink = (href: string) => {
+  const aplicarDeepLink = useCallback((href: string): boolean => {
     if (!href.startsWith("mur://config")) return false;
     try {
       const url = new URL(href.replace("mur://", "https://"));
@@ -28,22 +30,47 @@ export default function App() {
         guardarBaseUrl(urlNodo);
         guardarToken(tokenNodo);
         setToken(tokenNodo);
-        window.history.replaceState({}, "", "/");
-        setConfigurado(true);
+        // Volver a Inicio y limpiar la URL (dispara hashchange para el router).
+        if (window.location.hash && window.location.hash !== "#/") {
+          window.location.hash = "#/";
+        } else {
+          window.history.replaceState({}, "", "/#/");
+        }
         return true;
       }
     } catch {
-      // ignorar
+      // ignorar deep link mal formado
     }
     return false;
-  };
-
-  useEffect(() => {
-    const href = typeof window !== "undefined" ? window.location.href : "";
-    aplicarDeepLink(href);
   }, []);
 
-  if (!token && !configurado) {
+  useEffect(() => {
+    let activo = true;
+    const procesar = (destino?: string | null) => {
+      if (!activo || !destino) return;
+      aplicarDeepLink(destino);
+    };
+
+    // PWA en navegador: la URL de la ventana puede traer el deep link.
+    if (typeof window !== "undefined") procesar(window.location.href);
+
+    // APK Capacitor: intent que arrancó la app (app cerrada).
+    void CapApp.getLaunchUrl()
+      .then((res) => procesar(res?.url))
+      .catch(() => {});
+
+    // APK Capacitor: intent con la app ya abierta (launchMode singleTask).
+    const listener = CapApp.addListener("appUrlOpen", (data) => {
+      procesar(data.url);
+    });
+
+    return () => {
+      activo = false;
+      void listener.then((handle) => handle.remove()).catch(() => {});
+    };
+  }, [aplicarDeepLink]);
+
+  if (!token) {
     return <LoginPage alConectar={() => setToken(obtenerToken())} />;
   }
 

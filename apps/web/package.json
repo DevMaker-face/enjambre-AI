@@ -17,6 +17,7 @@
     "android:build": "npm run android:prepare && npx cap build android"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.3",
     "html5-qrcode": "^2.3.9",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

@@ -5,7 +5,9 @@ const config: CapacitorConfig = {
   appName: "MUR",
   webDir: "dist",
   android: {
-    allowMixedContent: false,
+    // La app se sirve desde https://localhost y habla con el nodo por http://<LAN>:8101.
+    // Sin esto el WebView bloquea las peticiones como "mixed content".
+    allowMixedContent: true,
     buildOptions: {
       // Se llena en `npx cap open android` desde Android Studio.
       keystorePath: "",
@@ -30,7 +32,10 @@ const config: CapacitorConfig = {
     },
   },
   server: {
-    androidScheme: "https",
+    // La app se sirve desde http://localhost: el nodo habla HTTP plano en la LAN y,
+    // desde un origen http, el WebView no bloquea las peticiones por "mixed content".
+    androidScheme: "http",
+    cleartext: true,
     // En Android la app se sirve desde archivo local (file://), por lo que la
     // URL de la API del nodo DEBE ser absoluta. Configura VITE_API_BASE antes
     // de `npm run build` (p. ej. http://192.168.1.50:8101 para pruebas en LAN
