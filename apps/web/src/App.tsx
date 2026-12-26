@@ -1,4 +1,5 @@
 // Raíz de la app: sesión (login), enrutado por hash y marco mobile-first.
+// Soporta deep link mur://config?url=...&token=... para configuración vía QR.
 
 import { useEffect, useState } from "react";
 import { borrarToken, guardarBaseUrl, guardarToken, obtenerToken } from "./api/client";
@@ -16,26 +17,30 @@ export default function App() {
   const [configurado, setConfigurado] = useState(false);
   const ruta = useHashRuta();
 
-  // Manejar deep link mur://config?url=...&token=... al iniciar
+  // Aplicar deep link mur://config?url=...&token=...
+  const aplicarDeepLink = (href: string) => {
+    if (!href.startsWith("mur://config")) return false;
+    try {
+      const url = new URL(href.replace("mur://", "https://"));
+      const urlNodo = url.searchParams.get("url");
+      const tokenNodo = url.searchParams.get("token");
+      if (urlNodo && tokenNodo) {
+        guardarBaseUrl(urlNodo);
+        guardarToken(tokenNodo);
+        setToken(tokenNodo);
+        window.history.replaceState({}, "", "/");
+        setConfigurado(true);
+        return true;
+      }
+    } catch {
+      // ignorar
+    }
+    return false;
+  };
+
   useEffect(() => {
     const href = typeof window !== "undefined" ? window.location.href : "";
-    if (href.startsWith("mur://config")) {
-      try {
-        const url = new URL(href.replace("mur://", "https://"));
-        const urlNodo = url.searchParams.get("url");
-        const tokenNodo = url.searchParams.get("token");
-        if (urlNodo && tokenNodo) {
-          guardarBaseUrl(urlNodo);
-          guardarToken(tokenNodo);
-          setToken(tokenNodo);
-          // Limpiar la URL del navegador para no dejar el deep link
-          window.history.replaceState({}, "", "/");
-          setConfigurado(true);
-        }
-      } catch {
-        // Si falla el parseo, ignorar y dejar que el login maneje la entrada manual
-      }
-    }
+    aplicarDeepLink(href);
   }, []);
 
   if (!token && !configurado) {
