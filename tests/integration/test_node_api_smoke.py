@@ -235,6 +235,146 @@ class TestProviders:
         response = client.post("/api/providers/no-existe/test")
         assert response.status_code == 404
 
+    def test_test_provider_tries_configured_models_in_order(self, node, monkeypatch):
+        """Si el primer modelo configurado no existe, la prueba intenta el
+        siguiente en vez de quedarse con un modelo no disponible."""
+        from mur_providers.adapters import CompletionResponse
+
+        client, container = node
+        client.post(
+            "/api/providers",
+            json={
+                "name": "multi",
+                "type": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "api_key": "clavedefalso",
+                "models": [{"id": "modelo-inexistente"}, {"id": "modelo-bueno"}],
+            },
+        )
+
+        class _FakeAdapter:
+            name = "multi"
+
+            def __init__(self):
+                self.calls = []
+
+            async def complete(self, req):
+                self.calls.append(req.model)
+                if req.model == "modelo-inexistente":
+                    return CompletionResponse(
+                        ok=False,
+                        error="HTTP 404: The model does not exist",
+                        error_kind="invalid",
+                        provider=self.name,
+                        model=req.model,
+                    )
+                return CompletionResponse(ok=True, text="listo", provider=self.name, model=req.model)
+
+            async def close(self):
+                pass
+
+        fake = _FakeAdapter()
+        monkeypatch.setattr(
+            container.provider_registry, "build_adapters_for", lambda name: fake
+        )
+        response = client.post("/api/providers/multi/test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ok"] is True
+        assert data["model"] == "modelo-bueno"
+        assert data["models_tried"] == ["modelo-inexistente", "modelo-bueno"]
+        assert fake.calls == ["modelo-inexistente", "modelo-bueno"]
+
+    def test_test_provider_specific_model_only(self, node, monkeypatch):
+        from mur_providers.adapters import CompletionResponse
+
+        client, container = node
+        client.post(
+            "/api/providers",
+            json={
+                "name": "multi2",
+                "type": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "api_key": "clavedefalso",
+                "models": [{"id": "a"}, {"id": "b"}],
+            },
+        )
+
+        class _FakeAdapter:
+            name = "multi2"
+
+            def __init__(self):
+                self.calls = []
+
+            async def complete(self, req):
+                self.calls.append(req.model)
+                return CompletionResponse(
+                    ok=False,
+                    error="HTTP 404: The model does not exist",
+                    error_kind="invalid",
+                    provider=self.name,
+                    model=req.model,
+                )
+
+            async def close(self):
+                pass
+
+        fake = _FakeAdapter()
+        monkeypatch.setattr(
+            container.provider_registry, "build_adapters_for", lambda name: fake
+        )
+        response = client.post("/api/providers/multi2/test", json={"model": "b"})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ok"] is False
+        assert fake.calls == ["b"]  # sólo el modelo pedido, sin recorrer la lista
+
+    def test_test_provider_stops_on_auth_error(self, node, monkeypatch):
+        """Un fallo de autenticación no se reintenta con otros modelos."""
+        from mur_providers.adapters import CompletionResponse
+
+        client, container = node
+        client.post(
+            "/api/providers",
+            json={
+                "name": "multi3",
+                "type": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "api_key": "clavedefalso",
+                "models": [{"id": "a"}, {"id": "b"}],
+            },
+        )
+
+        class _FakeAdapter:
+            name = "multi3"
+
+            def __init__(self):
+                self.calls = []
+
+            async def complete(self, req):
+                self.calls.append(req.model)
+                return CompletionResponse(
+                    ok=False,
+                    error="autenticación rechazada",
+                    error_kind="auth",
+                    provider=self.name,
+                    model=req.model,
+                )
+
+            async def close(self):
+                pass
+
+        fake = _FakeAdapter()
+        monkeypatch.setattr(
+            container.provider_registry, "build_adapters_for", lambda name: fake
+        )
+        response = client.post("/api/providers/multi3/test")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["ok"] is False
+        assert data["models_tried"] == ["a"]  # se detiene en el primer fallo de auth
+        assert fake.calls == ["a"]
+
 
 class TestTable:
     def test_create_and_list_match(self, node):

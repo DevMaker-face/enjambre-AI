@@ -220,6 +220,13 @@ class TestNotifications:
         assert "needs_match" in NOTIF_CATEGORIES
         assert "trade_opportunity" in NOTIF_CATEGORIES
         assert "decision_required" in NOTIF_CATEGORIES
+        # Categorías usadas por los handlers de eventos del bus (bug histórico:
+        # task.completed lanzaba ValueError por categoría desconocida y luego
+        # NameError por 'log' sin definir en el handler de excepciones).
+        assert "collab_accepted" in NOTIF_CATEGORIES
+        assert "collab_completed" in NOTIF_CATEGORIES
+        assert "task_completed" in NOTIF_CATEGORIES
+        assert "task_failed" in NOTIF_CATEGORIES
 
     def test_all_states_defined(self):
         assert NOTIF_STATE_NEW in (
@@ -315,3 +322,49 @@ class TestNotifications:
             body="",
         )
         assert n3["audible"] is False
+
+
+class TestEventDrivenNotifications:
+    """Los handlers del bus crean notificaciones sin lanzar excepciones.
+
+    Regresión: ``task.completed``/``task.failed``/``collab.*`` usaban
+    categorías que no existían en NOTIF_CATEGORIES (ValueError) y el handler
+    de excepciones referenciaba un ``log`` no definido (NameError), que
+    ensuciaban la consola del nodo al completar un objetivo.
+    """
+
+    def test_task_completed_creates_notification(self, env):
+        env.bus.publish("task.completed", {"task_id": "t-1", "goal_id": "g-1"})
+        notifications = env.notif.list_notifications()
+        assert len(notifications) == 1
+        assert notifications[0]["category"] == "task_completed"
+        assert notifications[0]["source_id"] == "t-1"
+        assert notifications[0]["source_type"] == "task"
+
+    def test_task_failed_creates_audible_notification(self, env):
+        env.bus.publish("task.failed", {"task_id": "t-2", "reason": "modelo no disponible"})
+        notifications = env.notif.list_notifications()
+        assert len(notifications) == 1
+        assert notifications[0]["category"] == "task_failed"
+        assert notifications[0]["priority"] == "high"
+        assert notifications[0]["audible"] is True
+        assert "modelo no disponible" in notifications[0]["body"]
+
+    def test_collab_events_create_notifications(self, env):
+        env.bus.publish("collab.accepted", {"peer": "mur_alba", "task_id": "t-3"})
+        env.bus.publish("collab.delivery_verified", {"peer": "mur_alba", "task_id": "t-3"})
+        notifications = env.notif.list_notifications()
+        assert len(notifications) == 2
+        categories = {n["category"] for n in notifications}
+        assert categories == {"collab_accepted", "collab_completed"}
+
+    def test_disabled_preference_skips_event_notification(self, env):
+        env.notif.set_preference("notify_task_completed", "false")
+        env.bus.publish("task.completed", {"task_id": "t-4"})
+        assert env.notif.list_notifications() == []
+
+    def test_silent_mode_blocks_task_notifications(self, env):
+        env.notif.set_preference("silent_mode", "true")
+        env.bus.publish("task.completed", {"task_id": "t-5"})
+        env.bus.publish("task.failed", {"task_id": "t-6"})
+        assert env.notif.list_notifications() == []

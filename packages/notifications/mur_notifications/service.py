@@ -7,6 +7,7 @@ silenciosas; solo las notificaciones seleccionadas llegan al usuario.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from mur_kernel.clock import iso, utcnow
@@ -30,6 +31,8 @@ from mur_notifications.models import (
     Notification,
     UserPreference,
 )
+
+log = logging.getLogger("mur.notifications")
 
 
 class NotificationService:

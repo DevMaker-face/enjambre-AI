@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from mur_kernel.errors import NotFound
 from mur_node.container import NodeContainer
-from mur_providers.adapters import CompletionRequest
+from mur_providers.adapters import CompletionRequest, CompletionResponse
 
 router = APIRouter(prefix="/api", tags=["providers-governance"])
 
@@ -46,6 +46,10 @@ class ProviderUpdate(BaseModel):
 
 class ProviderTest(BaseModel):
     prompt: str = "Responde con la palabra: listo"
+    # Si se indica, se prueba sólo ese modelo. Si se omite, se prueban los
+    # modelos configurados del proveedor en orden hasta el primer éxito
+    # (o el valor por defecto del adaptador si no hay modelos configurados).
+    model: str = ""
 
 
 class PolicyUpdate(BaseModel):
@@ -91,19 +95,54 @@ def delete_provider(request: Request, name: str) -> dict:
 
 @router.post("/providers/{name}/test")
 async def test_provider(request: Request, name: str, payload: ProviderTest | None = None) -> dict:
+    """Prueba un proveedor con una completación mínima.
+
+    Selección de modelo:
+    - Si ``payload.model`` se indica, se prueba sólo ese modelo.
+    - Si se omite, se prueban los modelos configurados en orden hasta el
+      primer éxito. Los errores de autenticación/red/servidor detienen la
+      secuencia (reintentar con otro modelo no ayuda); los errores
+      "inválidos" (p. ej. modelo inexistente) pasan al siguiente modelo.
+    - Sin modelos configurados se usa el valor por defecto del adaptador.
+    """
     container = _c(request)
     config = container.provider_registry.get_config(name)
     adapter = container.provider_registry.build_adapters_for(name)
     if adapter is None:
         raise NotFound(f"proveedor {name} sin adaptador")
     prompt = payload.prompt if payload else "Responde con la palabra: listo"
+    requested_model = payload.model if payload else ""
+
+    configured = [str(m.get("id", "")) for m in (config.get("models") or []) if m.get("id")]
+    if requested_model:
+        candidates = [requested_model]
+    elif configured:
+        candidates = configured[:5]  # acotado: no disparar decenas de llamadas
+    else:
+        candidates = [""]  # "" => valor por defecto del adaptador
+
+    tried: list[str] = []
+    response = None
     try:
-        response = await adapter.complete(
-            CompletionRequest(prompt=prompt, task_type="general", max_tokens=128)
-        )
+        for model in candidates:
+            response = await adapter.complete(
+                CompletionRequest(
+                    prompt=prompt, task_type="general", max_tokens=128, model=model
+                )
+            )
+            tried.append(response.model or model or "(predeterminado)")
+            if response.ok:
+                break
+            # Errores que no dependen del modelo: no tiene sentido probar otros.
+            if response.error_kind in ("auth", "network", "server", "rate_limit"):
+                break
     finally:
         await adapter.close()
-    return {
+
+    if response is None:  # pragma: no cover - candidates siempre no vacío
+        response = CompletionResponse(ok=False, error="sin modelos por probar", error_kind="invalid")
+
+    result = {
         "provider": name,
         "ok": response.ok,
         "text": response.text[:500],
@@ -111,7 +150,15 @@ async def test_provider(request: Request, name: str, payload: ProviderTest | Non
         "latency_ms": response.latency_ms,
         "error": response.error,
         "simulated": response.simulated,
+        "models_tried": tried,
     }
+    if len(tried) > 1:
+        result["note"] = (
+            f"probados {len(tried)} modelos; el último error se muestra"
+            if not response.ok
+            else f"éxito con el modelo {tried[-1]} tras probar {len(tried)}"
+        )
+    return result
 
 
 @router.get("/providers/usage")

@@ -252,10 +252,14 @@ export const actualizarProveedor = (name: string, cambios: Record<string, unknow
 export const borrarProveedor = (name: string) =>
   peticion<{ deleted: string }>("DELETE", `/api/providers/${name}`);
 
-export const probarProveedor = (name: string, prompt?: string) =>
-  peticion<ResultadoProbarProveedor>("POST", `/api/providers/${name}/test`, {
-    cuerpo: prompt ? { prompt } : {},
+export const probarProveedor = (name: string, prompt?: string, model?: string) => {
+  const cuerpo: Record<string, string> = {};
+  if (prompt) cuerpo.prompt = prompt;
+  if (model) cuerpo.model = model;
+  return peticion<ResultadoProbarProveedor>("POST", `/api/providers/${name}/test`, {
+    cuerpo,
   });
+};
 
 export const usoProveedores = (limit = 50) =>
   peticion<{ usage: UsoProveedor[] }>("GET", "/api/providers/usage", { query: { limit } });

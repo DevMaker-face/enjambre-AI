@@ -280,6 +280,8 @@ export interface CrearProveedor {
   base_url?: string;
   api_key?: string;
   api_key_env?: string;
+  /** Modelos configurados: [{ id: "modelo", tags?: string[] }]. */
+  models?: Array<{ id: string; tags?: string[] }>;
   priority?: number;
   privacy_tier?: string;
   enabled?: boolean;
@@ -293,6 +295,10 @@ export interface ResultadoProbarProveedor {
   latency_ms: number;
   error: string;
   simulated: boolean;
+  /** Modelos probados en orden (cuando la prueba recorrió varios). */
+  models_tried?: string[];
+  /** Nota legible cuando se probaron varios modelos. */
+  note?: string;
 }
 
 /** GET /api/providers/usage. */

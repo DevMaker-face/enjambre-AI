@@ -21,6 +21,11 @@ NOTIF_CENTINELA_ALERT = "centinela_alert"        # Situación anómala detectada
 NOTIF_NEEDS_MATCH = "needs_match"                # Coincidencia significativa en tablón de necesidades
 NOTIF_TRADE_OPPORTUNITY = "trade_opportunity"    # Oportunidad de compraventa compatible
 NOTIF_DECISION_REQUIRED = "decision_required"    # Decisión que requiere intervención del usuario
+# Categorías generadas automáticamente por eventos del bus (colaboración y tareas).
+NOTIF_COLLAB_ACCEPTED = "collab_accepted"        # Una colaboración fue aceptada
+NOTIF_COLLAB_COMPLETED = "collab_completed"      # Una tarea delegada se completó y verificó
+NOTIF_TASK_COMPLETED = "task_completed"          # Una tarea (objetivo) se completó
+NOTIF_TASK_FAILED = "task_failed"                # Una tarea (objetivo) falló
 
 NOTIF_CATEGORIES = (
     NOTIF_CONTACT_REQUEST,
@@ -32,6 +37,10 @@ NOTIF_CATEGORIES = (
     NOTIF_NEEDS_MATCH,
     NOTIF_TRADE_OPPORTUNITY,
     NOTIF_DECISION_REQUIRED,
+    NOTIF_COLLAB_ACCEPTED,
+    NOTIF_COLLAB_COMPLETED,
+    NOTIF_TASK_COMPLETED,
+    NOTIF_TASK_FAILED,
 )
 
 # Estados de notificación
@@ -101,6 +110,10 @@ PREF_NOTIFY_CENTINELA = "notify_centinela"
 PREF_NOTIFY_NEEDS_MATCH = "notify_needs_match"
 PREF_NOTIFY_TRADE = "notify_trade"
 PREF_NOTIFY_DECISION = "notify_decision"
+PREF_NOTIFY_COLLAB_ACCEPTED = "notify_collab_accepted"
+PREF_NOTIFY_COLLAB_COMPLETED = "notify_collab_completed"
+PREF_NOTIFY_TASK_COMPLETED = "notify_task_completed"
+PREF_NOTIFY_TASK_FAILED = "notify_task_failed"
 PREF_AUDIBLE_EMERGENCY = "audible_emergency"     # Siempre leer emergencias en voz alta
 PREF_AUDIBLE_HELP = "audible_help"               # Leer solicitudes de ayuda en voz alta
 PREF_LANGUAGE = "language"                       # Idioma para lectura audible
@@ -118,6 +131,10 @@ DEFAULT_PREFERENCES = {
     PREF_NOTIFY_NEEDS_MATCH: "true",
     PREF_NOTIFY_TRADE: "true",
     PREF_NOTIFY_DECISION: "true",
+    PREF_NOTIFY_COLLAB_ACCEPTED: "true",
+    PREF_NOTIFY_COLLAB_COMPLETED: "true",
+    PREF_NOTIFY_TASK_COMPLETED: "true",
+    PREF_NOTIFY_TASK_FAILED: "true",
     PREF_AUDIBLE_EMERGENCY: "true",
     PREF_AUDIBLE_HELP: "false",
     PREF_LANGUAGE: "es",

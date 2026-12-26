@@ -170,6 +170,34 @@ class ProviderAdapter(ABC):
                 return float(model.get("cost_units", 1.0))
         return 1.0
 
+    @staticmethod
+    def _http_error_detail(response: httpx.Response) -> str:
+        """Mensaje de error legible incluido el cuerpo del proveedor.
+
+        Los proveedores devuelven el motivo real en el JSON (p. ej.
+        ``{"error": {"message": "The model `x` does not exist or you do not
+        have access to it."}}``); sin extraerlo, la prueba sólo mostraría
+        ``HTTP 400`` y resultaría imposible diagnosticar un modelo
+        inexistente o sin acceso.
+        """
+        try:
+            data = response.json()
+        except Exception:  # noqa: BLE001 - cuerpo no JSON o vacío
+            return f"HTTP {response.status_code}"
+        if not isinstance(data, dict):
+            return f"HTTP {response.status_code}"
+        error = data.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "").strip()
+            if message:
+                return f"HTTP {response.status_code}: {message[:300]}"
+        elif isinstance(error, str) and error.strip():
+            return f"HTTP {response.status_code}: {error.strip()[:300]}"
+        message = str(data.get("message") or "").strip()
+        if message:
+            return f"HTTP {response.status_code}: {message[:300]}"
+        return f"HTTP {response.status_code}"
+
     # ------------------------------------------------------------------ descubrimiento de modelos
     CAP_TEXT = "text"        # generación de texto / chat
     CAP_CODE = "code"        # generación de código
@@ -319,7 +347,7 @@ class OpenAIAdapter(ProviderAdapter):
         if response.status_code >= 500:
             return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
-            return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=self._http_error_detail(response), error_kind="invalid", provider=self.name, model=model)
         data = response.json()
         try:
             text = data["choices"][0]["message"]["content"]
@@ -410,7 +438,7 @@ class AnthropicAdapter(ProviderAdapter):
         if response.status_code >= 500:
             return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
-            return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=self._http_error_detail(response), error_kind="invalid", provider=self.name, model=model)
         data = response.json()
         try:
             text = "".join(
@@ -471,7 +499,7 @@ class GeminiAdapter(ProviderAdapter):
         if response.status_code >= 500:
             return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
-            return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=self._http_error_detail(response), error_kind="invalid", provider=self.name, model=model)
         data = response.json()
         try:
             text = data["candidates"][0]["content"]["parts"][0]["text"]
@@ -555,7 +583,7 @@ class OllamaAdapter(ProviderAdapter):
         if response.status_code >= 500:
             return CompletionResponse(ok=False, error=f"error del servidor {response.status_code}", error_kind="server", provider=self.name, model=model)
         if not response.is_success:
-            return CompletionResponse(ok=False, error=f"HTTP {response.status_code}", error_kind="invalid", provider=self.name, model=model)
+            return CompletionResponse(ok=False, error=self._http_error_detail(response), error_kind="invalid", provider=self.name, model=model)
         data = response.json()
         text = (data.get("message") or {}).get("content", "")
         if not text:

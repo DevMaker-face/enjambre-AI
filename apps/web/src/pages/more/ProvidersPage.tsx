@@ -129,6 +129,22 @@ function TarjetaProveedor({
             </p>
           )}
           {resultado.error && <p className="mt-1 text-[11px]">{resultado.error}</p>}
+          {resultado.note && (
+            <p className="mt-1 text-[11px] opacity-80">
+              {resultado.note}
+              {resultado.models_tried && resultado.models_tried.length > 1
+                ? `: ${resultado.models_tried.join(", ")}`
+                : ""}
+            </p>
+          )}
+          {!resultado.ok &&
+            resultado.error &&
+            /modelo|model/i.test(resultado.error) && (
+              <p className="mt-1 text-[11px] opacity-80">
+                El proveedor rechazó el modelo. Comprueba que el identificador exista y tu
+                clave tenga acceso, o prueba con otro modelo configurado.
+              </p>
+            )}
         </div>
       )}
     </Tarjeta>
@@ -146,15 +162,22 @@ export function ProvidersPage() {
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [apiKeyEnv, setApiKeyEnv] = useState("");
+  const [modelos, setModelos] = useState("");
   const [prioridad, setPrioridad] = useState("100");
   const [nivelPrivacidad, setNivelPrivacidad] = useState("cloud");
   const crear = useAccion(async () => {
+    const listaModelos = modelos
+      .split(",")
+      .map((texto) => texto.trim())
+      .filter(Boolean)
+      .map((id) => ({ id }));
     await crearProveedor({
       name: nombre.trim(),
       type: tipo,
       base_url: baseUrl.trim(),
       api_key: apiKey.trim() || undefined,
       api_key_env: apiKeyEnv.trim(),
+      models: listaModelos.length > 0 ? listaModelos : undefined,
       priority: Number(prioridad) || 100,
       privacy_tier: nivelPrivacidad,
       enabled: true,
@@ -163,6 +186,7 @@ export function ProvidersPage() {
     setBaseUrl("");
     setApiKey("");
     setApiKeyEnv("");
+    setModelos("");
     setMostrarFormulario(false);
     proveedores.refrescar();
   });
@@ -238,6 +262,19 @@ export function ProvidersPage() {
                   placeholder="https://api.ejemplo.com/v1"
                   value={baseUrl}
                   onChange={(evento) => setBaseUrl(evento.target.value)}
+                />
+              )}
+            </Campo>
+            <Campo
+              etiqueta="Modelos"
+              ayuda="Separados por comas. La prueba usa el primero disponible; si ninguno existe el proveedor lo indicará."
+            >
+              {(props) => (
+                <EntradaTexto
+                  {...props}
+                  placeholder="gpt-4o-mini, gpt-4o"
+                  value={modelos}
+                  onChange={(evento) => setModelos(evento.target.value)}
                 />
               )}
             </Campo>
